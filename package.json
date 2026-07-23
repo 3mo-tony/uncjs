@@ -1,0 +1,43 @@
+{
+  "name": "unc.js",
+  "version": "1.0.2",
+  "description": "Unc.js — light CLI to scaffold Express backends (JS/TS, Mongoose/Prisma/Sequelize)",
+  "license": "ISC",
+  "type": "commonjs",
+  "bin": {
+    "unc": "./dist/index.js"
+  },
+  "files": [
+    "dist",
+    "templates"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/index.ts",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "commander": "^14.0.0",
+    "prompts": "^2.4.2",
+    "typescript": "^5.8.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.3.0",
+    "@types/prompts": "^2.4.9",
+    "tsx": "^4.20.3"
+  },
+  "keywords": [
+    "unc.js",
+    "unc",
+    "cli",
+    "backend",
+    "scaffold",
+    "express",
+    "nestjs",
+    "mongoose",
+    "prisma",
+    "sequelize",
+    "crud",
+    "generator"
+  ]
+}
