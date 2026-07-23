@@ -1,31 +1,46 @@
 import { FieldType, ModuleField } from '../types'
 
 const DEFAULT_FIELDS: ModuleField[] = [{ name: 'name', type: 'string' }]
+const FIELD_TYPES = new Set<string>(['string', 'number', 'boolean', 'date'])
+
+/** Matches `name:type` or `name:type:optional` (comma or whitespace separated). */
+const FIELD_TOKEN_RE =
+  /([A-Za-z_][\w]*)\s*:\s*(string|number|boolean|date)(?:\s*:\s*(optional))?/gi
 
 export function parseFields(input?: string): ModuleField[] {
   if (!input?.trim()) {
     return DEFAULT_FIELDS
   }
 
-  return input.split(',').map((part) => {
-    const trimmed = part.trim()
-    const [name, type = 'string', optionalFlag] = trimmed.split(':')
+  // PowerShell turns unquoted `a,b,c` into a space-joined string before Node sees it.
+  // Match field tokens instead of only splitting on commas.
+  const fields: ModuleField[] = []
+  const seen = new Set<string>()
 
-    if (!name) {
-      throw new Error(`Invalid field definition: "${part}"`)
+  for (const match of input.matchAll(FIELD_TOKEN_RE)) {
+    const name = match[1]
+    const type = match[2].toLowerCase() as FieldType
+    const optional = match[3]?.toLowerCase() === 'optional'
+
+    if (!FIELD_TYPES.has(type)) {
+      throw new Error(`Unsupported field type "${match[2]}" for field "${name}"`)
     }
 
-    const normalizedType = type as FieldType
-    if (!['string', 'number', 'boolean', 'date'].includes(normalizedType)) {
-      throw new Error(`Unsupported field type "${type}" for field "${name}"`)
+    if (seen.has(name)) {
+      throw new Error(`Duplicate field name "${name}"`)
     }
+    seen.add(name)
 
-    return {
-      name: name.trim(),
-      type: normalizedType,
-      optional: optionalFlag === 'optional'
-    }
-  })
+    fields.push({ name, type, optional })
+  }
+
+  if (fields.length === 0) {
+    throw new Error(
+      `Invalid fields: "${input}". Use name:type or name:type:optional (comma-separated). On PowerShell, quote the value: --fields "name:string,startsAt:date"`
+    )
+  }
+
+  return fields
 }
 
 export function buildSequelizeField(field: ModuleField): string {

@@ -61,7 +61,7 @@ unc init events-api
 cd events-api
 
 # 2. Generate a full CRUD module (BaseService is created during init)
-unc generate module events --fields name:string,startsAt:date,description:string:optional
+unc generate module events --fields "name:string,startsAt:date,description:string:optional"
 
 # 3. Start developing
 npm run dev
@@ -203,7 +203,7 @@ The ORM is stored in `.uncjs.json` at the project root:
 
 ```json
 {
-  "version": "1.0.3",
+  "version": "1.0.4",
   "language": "ts",
   "framework": "express",
   "orm": "mongoose",
@@ -239,6 +239,12 @@ Mark a field as optional by adding `:optional` as a third segment:
 ```
 
 If `--fields` is omitted, a default `name:string` field is used.
+
+On PowerShell, always quote multi-field values (unquoted commas become spaces):
+
+```powershell
+unc generate module events --fields "name:string,startsAt:date,description:string:optional"
+```
 
 ---
 

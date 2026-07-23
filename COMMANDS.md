@@ -297,7 +297,7 @@ unc g module products --fields name:string,price:number,isActive:boolean,expires
 unc generate module events
 
 # Module with custom fields
-unc generate module events --fields name:string,startsAt:date,description:string:optional
+unc generate module events --fields "name:string,startsAt:date,description:string:optional"
 
 # Using alias
 unc g module orders --fields total:number,status:string
@@ -419,7 +419,7 @@ npm run dev
 | `Missing .uncjs.json` | Not in an initialized project | Run `init` or `cd` into the project root |
 | `Base service not found` | Module generated before base service / init incomplete | Re-run `init` or `generate base-service` |
 | `Unsupported ORM "..."` | Invalid `--orm` value | Use `mongoose`, `prisma`, or `sequelize` |
-| `Invalid field definition` | Malformed `--fields` value | Check `name:type` or `name:type:optional` syntax |
+| `Invalid field definition` / `Invalid fields` | Malformed `--fields` value | Use `name:type` or `name:type:optional`. On PowerShell, quote: `--fields "a:string,b:date"` |
 | `Unsupported field type` | Unknown type in `--fields` | Use `string`, `number`, `boolean`, or `date` |
 | `Could not find object Tables in ...` | `tables.ts` was modified manually | Restore `export const Tables = { ... } as const` format |
 | `Directory is not empty` | Target folder has existing files | Use `--force` or choose an empty directory |
@@ -450,7 +450,7 @@ node ../unc.js/dist/index.js g module events --fields name:string
 
 ## Version
 
-Current CLI version: **1.0.3**
+Current CLI version: **1.0.4**
 
 Check your installed version:
 

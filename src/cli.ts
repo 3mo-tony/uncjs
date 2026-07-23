@@ -46,7 +46,7 @@ export function runCli(argv: string[]) {
     )
     .option(
       '-f, --fields <fields>',
-      'Comma-separated fields, e.g. name:string,price:number,isActive:boolean'
+      'Fields as name:type or name:type:optional (quote on PowerShell), e.g. "name:string,price:number"'
     )
     .action(generateModuleCommand)
 
