@@ -1,16 +1,27 @@
 {
-  "name": "unc.js",
+  "name": "@3mo.tony/unc.js",
   "version": "1.0.2",
   "description": "Unc.js — light CLI to scaffold Express backends (JS/TS, Mongoose/Prisma/Sequelize)",
-  "license": "ISC",
+  "license": "MIT",
   "type": "commonjs",
   "bin": {
-    "unc": "./dist/index.js"
+    "unc": "dist/index.js"
   },
   "files": [
     "dist",
     "templates"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/3mo-tony/uncjs.git"
+  },
+  "bugs": {
+    "url": "https://github.com/3mo-tony/uncjs/issues"
+  },
+  "homepage": "https://github.com/3mo-tony/uncjs#readme",
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/index.ts",
@@ -27,17 +38,34 @@
     "tsx": "^4.20.3"
   },
   "keywords": [
-    "unc.js",
     "unc",
+    "uncjs",
     "cli",
-    "backend",
-    "scaffold",
+    "nodejs",
+    "node",
     "express",
-    "nestjs",
+    "expressjs",
+    "typescript",
+    "javascript",
+    "backend",
+    "api",
+    "rest-api",
+    "scaffold",
+    "scaffolding",
+    "boilerplate",
+    "starter",
+    "generator",
+    "code-generator",
+    "project-generator",
+    "crud",
+    "module-generator",
     "mongoose",
+    "mongodb",
     "prisma",
     "sequelize",
-    "crud",
-    "generator"
+    "orm",
+    "eslint",
+    "prettier",
+    "husky"
   ]
 }

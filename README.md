@@ -30,7 +30,13 @@ Building a new backend usually means copying the same boilerplate over and over:
 ### Global install (recommended for daily use)
 
 ```bash
-npm install -g unc.js
+npm install -g @3mo.tony/unc.js
+```
+
+Or without a global install:
+
+```bash
+npx @3mo.tony/unc.js init my-api
 ```
 
 ### Local development
