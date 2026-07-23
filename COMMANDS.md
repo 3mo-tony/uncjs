@@ -450,7 +450,7 @@ node ../unc.js/dist/index.js g module events --fields name:string
 
 ## Version
 
-Current CLI version: **1.0.2**
+Current CLI version: **1.0.3**
 
 Check your installed version:
 

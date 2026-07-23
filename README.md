@@ -203,7 +203,7 @@ The ORM is stored in `.uncjs.json` at the project root:
 
 ```json
 {
-  "version": "1.0.2",
+  "version": "1.0.3",
   "language": "ts",
   "framework": "express",
   "orm": "mongoose",

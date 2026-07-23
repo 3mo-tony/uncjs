@@ -1,6 +1,6 @@
 {
   "name": "@3mo.tony/unc.js",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Unc.js — light CLI to scaffold Express backends (JS/TS, Mongoose/Prisma/Sequelize)",
   "license": "MIT",
   "type": "commonjs",
