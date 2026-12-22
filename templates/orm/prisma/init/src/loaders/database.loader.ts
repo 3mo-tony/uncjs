@@ -1,11 +1,11 @@
-import { PrismaPg } from '@prisma/adapter-pg'
+{{prismaAdapterImport}}
 import { PrismaClient } from '@prisma/client'
 
 class DatabaseLoader {
   private client: PrismaClient | null = null
 
   async authenticate() {
-    const adapter = new PrismaPg({ connectionString: process.env.DATABASE_URL })
+    const adapter = {{prismaAdapter}}
     this.client = new PrismaClient({ adapter })
     await this.client.$connect()
   }
@@ -15,6 +15,10 @@ class DatabaseLoader {
       throw new Error('Database connection is not initialized')
     }
     return this.client
+  }
+
+  async ping() {
+    await this.getConnection().$queryRaw`SELECT 1`
   }
 
   async disconnect() {

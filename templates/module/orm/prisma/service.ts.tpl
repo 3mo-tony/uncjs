@@ -6,7 +6,7 @@ import { BaseService } from '{{baseServiceImport}}'
 {{serviceDecorator}}class {{modulePascal}}Service extends BaseService<{{moduleCreateDto}}> {
   constructor() {
     const prisma = getDatabaseConnection()
-    super(prisma.{{moduleCamel}}, '{{moduleSingularPascal}}')
+    super(prisma.{{moduleCamel}}, '{{moduleSingularPascal}}'{{relationsArgument}})
   }
 }
 {{serviceInstance}}

@@ -8,7 +8,7 @@ import { BaseService } from '{{baseServiceImport}}'
   {{moduleCreateDto}}
 > {
   constructor() {
-    super({{moduleModelName}}, '{{moduleSingularPascal}}')
+    super({{moduleModelName}}, '{{moduleSingularPascal}}'{{relationsArgument}})
   }
 }
 {{serviceInstance}}

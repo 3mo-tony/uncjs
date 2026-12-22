@@ -2,7 +2,7 @@ import { RequestHandler } from 'express'
 
 import { AuthUser } from './auth.types'
 import { authenticate } from './authenticate'
-import { checkRole, checkVerifiedEmail } from './permissions'
+import { checkRole, checkVerified } from './permissions'
 import { limitRequests } from './rate-limit'
 
 declare global {
@@ -27,8 +27,8 @@ export function requireRole(...roles: string[]): RequestHandler {
 }
 
 /** Use after requireAuth. */
-export const requireVerifiedEmail: RequestHandler = (req, _res, next) => {
-  checkVerifiedEmail(req.user)
+export const requireVerified: RequestHandler = (req, _res, next) => {
+  checkVerified(req.user)
   next()
 }
 

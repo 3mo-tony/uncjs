@@ -10,8 +10,8 @@ if (env.JWT_SECRET.length < 32) {
 }
 
 export function signAccessToken(user: AuthUser): string {
-  const { id, email, role, emailVerified } = user
-  return jwt.sign({ email, role, emailVerified }, env.JWT_SECRET, {
+  const { id, role, verified } = user
+  return jwt.sign({ role, verified }, env.JWT_SECRET, {
     algorithm: ALGORITHM,
     subject: id,
     expiresIn: env.ACCESS_TOKEN_MINUTES * 60
@@ -19,8 +19,8 @@ export function signAccessToken(user: AuthUser): string {
 }
 
 export function userFromPayload(payload: jwt.JwtPayload): AuthUser {
-  const { sub, email, role, emailVerified } = payload
-  return { id: sub!, email, role, emailVerified }
+  const { sub, role, verified } = payload
+  return { id: sub!, role, verified }
 }
 
 /** Throws JsonWebTokenError or TokenExpiredError, which become a 401. */

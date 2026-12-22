@@ -6,7 +6,7 @@ import {
   ReadOneExtraConfig,
   UpdateExtraConfig
 } from '@contracts'
-import { ActionToTakeIf } from '@types'
+import { ActionToTakeIf, ListQuery } from '@types'
 
 import { AppError, logger } from '@utils'
 
@@ -25,8 +25,31 @@ type PrismaDelegate = {
 export class BaseService<TCreate extends object = Record<string, unknown>> {
   constructor(
     private readonly delegate: PrismaDelegate,
-    private readonly modelName: string
+    private readonly modelName: string,
+    /** Records that can be requested with ?include= */
+    private readonly relations: Record<string, unknown> = {}
   ) {}
+
+  withRelations(include: string[] = []) {
+    if (!include.length) return {}
+    return {
+      include: Object.fromEntries(
+        include.map((name) => [name, this.relations[name]])
+      )
+    }
+  }
+
+  /** One page of records, for a query that was checked by a list schema. */
+  async list({ page, limit, sort, include, ...filter }: ListQuery) {
+    const direction = sort.startsWith('-') ? 'desc' : 'asc'
+    return this.findAll(filter, {
+      page,
+      limit,
+      // The id keeps the order stable when values are equal.
+      orderBy: [{ [sort.replace('-', '')]: direction }, { id: direction }],
+      ...this.withRelations(include)
+    })
+  }
 
   private withSoftDelete(
     where: Record<string, unknown> = {},

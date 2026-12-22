@@ -1,0 +1,116 @@
+name: Test
+
+on:
+  push:
+    branches: [main, 'release-*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm audit --omit=dev
+      - run: node --test "test/*.test.mjs"
+      # SQLite needs no server, so this runs on Windows too.
+      - run: node scripts/smoke.mjs express-ts-prisma-jwt-sqlite
+      - run: node scripts/smoke.mjs express-js-sequelize-jwt-sqlite
+
+  # Creates, builds and calls an API for every combination of options.
+  projects:
+    needs: cli
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - express-ts-mongoose
+          - express-ts-prisma
+          - express-ts-sequelize
+          - express-js-mongoose
+          - express-js-prisma
+          - express-js-sequelize
+          - fastify-ts-mongoose
+          - fastify-ts-prisma
+          - fastify-ts-sequelize
+          - fastify-js
+          - nest-ts-mongoose
+          - nest-ts-prisma
+          - nest-ts-sequelize
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: --health-cmd pg_isready --health-interval 5s --health-retries 20
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: app_test
+        ports: ['3306:3306']
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot" --health-interval 5s --health-retries 30
+      mongo:
+        image: mongo:8
+        ports: ['27017:27017']
+    env:
+      TEST_POSTGRES_URL: postgresql://postgres:postgres@localhost:5432/postgres
+      TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/app_test?allowPublicKeyRetrieval=true
+      TEST_MONGO_URL: mongodb://localhost:27017
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/smoke.mjs ${{ matrix.project }}
+
+  docker:
+    needs: cli
+    strategy:
+      fail-fast: false
+      matrix:
+        options:
+          - --orm prisma --database postgres --auth jwt
+          - --orm prisma --database mysql --language js
+          - --orm sequelize --database sqlite --framework fastify
+          - --orm mongoose --framework nest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node dist/index.js init /tmp/api --yes ${{ matrix.options }}
+      - run: node $GITHUB_WORKSPACE/dist/index.js generate module events
+        working-directory: /tmp/api
+      # Production refuses to start without a mail server.
+      - run: sed -i 's#^SMTP_URL=.*#SMTP_URL=smtp://localhost:25#' .env
+        working-directory: /tmp/api
+      - run: docker compose up --build --detach --wait --wait-timeout 300 app
+        working-directory: /tmp/api
+      - run: |
+          curl --fail --silent --show-error localhost:3000/health
+          curl --fail --silent --show-error -H 'Content-Type: application/json' -d '{"name":"First"}' localhost:3000/api/v1/events
+      - if: failure()
+        run: docker compose logs
+        working-directory: /tmp/api

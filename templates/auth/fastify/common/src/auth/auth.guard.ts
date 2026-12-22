@@ -2,7 +2,7 @@ import { FastifyRequest } from 'fastify'
 
 import { AuthUser } from './auth.types'
 import { authenticate } from './authenticate'
-import { checkRole, checkVerifiedEmail } from './permissions'
+import { checkRole, checkVerified } from './permissions'
 import { limitRequests } from './rate-limit'
 
 declare module 'fastify' {
@@ -24,8 +24,8 @@ export function requireRole(...roles: string[]) {
 }
 
 /** Use after requireAuth. */
-export async function requireVerifiedEmail(req: FastifyRequest): Promise<void> {
-  checkVerifiedEmail(req.user)
+export async function requireVerified(req: FastifyRequest): Promise<void> {
+  checkVerified(req.user)
 }
 
 /** Limits how often one address can call a route. */

@@ -1,16 +1,20 @@
 {
   "$schema": "https://context7.com/schema/context7.json",
   "projectTitle": "unc.js",
-  "description": "CLI that scaffolds Express, Fastify and NestJS REST APIs in TypeScript or JavaScript with Mongoose, Prisma or Sequelize and optional JWT, session or Passport auth, and errors in English, Spanish, French and Arabic, and generates full CRUD modules in one command.",
+  "description": "CLI that scaffolds Express, Fastify and NestJS REST APIs in TypeScript or JavaScript with Mongoose, Prisma or Sequelize on MongoDB, PostgreSQL, MySQL or SQLite, optional JWT, session or Passport auth with password, OTP, Google or Apple login and two-factor login, and errors in English, Spanish, French and Arabic, and generates CRUD modules with relations, migrations, API docs and tests in one command.",
   "excludeFolders": ["templates", "src", "scripts", "create-uncjs"],
   "rules": [
     "The npm package is @3mo.tony/unc.js and the command is unc. Without a global install, run npx @3mo.tony/unc.js.",
-    "Pass --yes to init to skip prompts, and set --framework, --language, --orm and --auth explicitly.",
+    "Pass --yes to init to skip prompts, and set --framework, --language, --orm, --database and --auth explicitly.",
+    "--database is postgres, mysql or sqlite, for Prisma and Sequelize. Mongoose always uses MongoDB.",
     "NestJS projects are TypeScript only. Passport auth is for Express and NestJS only.",
     "With auth, do not generate a users module. Use --protected on generate module to require login.",
+    "To add login options, languages, Docker or tools to an existing project, run npx @3mo.tony/unc.js add with the same flags as init, then npm run db:migrate. The framework, language, ORM and database cannot be changed.",
+    "Login options, with --auth: --identifiers email,phone,username --login password,otp --social google,apple --2fa otp,totp,passkey. Each takes one or more values.",
     "Add error languages with --locales es,fr,ar on init, or generate locale later. Clients choose with Accept-Language.",
     "Run generate commands from the project root, where .uncjs.json is.",
-    "Always quote the --fields value. Field types are string, number, boolean and date; add :optional for optional fields.",
-    "With Prisma, run npx prisma migrate dev after generating a module."
+    "Always quote the --fields value. Types: string, text, number, int, decimal, boolean, date, enum:a/b, ref:<module> and lists such as string[]. Add :optional or :unique at the end.",
+    "Names of ref fields end in Id, such as authorId:ref:authors. Generate the module they point to first.",
+    "With Prisma and Sequelize, run npm run db:migrate after generating a module. API docs are at /docs."
   ]
 }

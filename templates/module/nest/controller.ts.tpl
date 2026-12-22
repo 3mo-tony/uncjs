@@ -7,17 +7,23 @@ import {
   HttpCode,
   Param,
   Patch,
-  Post
+  Post,
+  Query
 } from '@nestjs/common'
 import {
   create{{moduleSingularPascal}}Schema,
+  get{{moduleSingularPascal}}Schema,
+  list{{modulePascal}}Schema,
   update{{moduleSingularPascal}}Schema
 } from '@schema'
 import {
   ActionToTakeIf,
   Create{{moduleSingularPascal}}RequestBody,
+  ListQuery,
   Update{{moduleSingularPascal}}RequestBody
 } from '@types'
+
+import { listResponse } from '@utils'
 
 import { {{modulePascal}}Service } from './{{moduleKebab}}.service'
 
@@ -35,17 +41,22 @@ export class {{modulePascal}}Controller {
   }
 
   @Get()
-  async getAll() {
-    const { results: data } = await this.{{moduleServiceName}}.findAll({})
-    return { message: '{{modulePascal}} retrieved successfully', data }
+  async getAll(
+    @Query(new ZodValidationPipe(list{{modulePascal}}Schema)) query: ListQuery
+  ) {
+    const items = await this.{{moduleServiceName}}.list(query)
+    return listResponse('{{modulePascal}} retrieved successfully', items)
   }
 
   @Get(':id')
-  async getOne(@Param('id') id: string) {
-    const data = await this.{{moduleServiceName}}.readOne(
-      {{whereId}},
-      { throwErrorIf: ActionToTakeIf.NotFound }
-    )
+  async getOne(
+    @Param('id') id: string,
+    @Query(new ZodValidationPipe(get{{moduleSingularPascal}}Schema)) query: Pick<ListQuery, 'include'>
+  ) {
+    const data = await this.{{moduleServiceName}}.readOne({{whereId}}, {
+      throwErrorIf: ActionToTakeIf.NotFound,
+      ...this.{{moduleServiceName}}.withRelations(query.include)
+    })
     return { message: '{{moduleSingularPascal}} retrieved successfully', data }
   }
 

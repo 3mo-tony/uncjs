@@ -10,8 +10,8 @@ export function checkRole(user: AuthUser | undefined, roles: string[]): void {
   }
 }
 
-export function checkVerifiedEmail(user: AuthUser | undefined): void {
-  if (!user?.emailVerified) {
-    throw new AppError(MESSAGES.AUTH.EMAIL_NOT_VERIFIED, 403)
+export function checkVerified(user: AuthUser | undefined): void {
+  if (!user?.verified) {
+    throw new AppError(MESSAGES.AUTH.NOT_VERIFIED, 403)
   }
 }

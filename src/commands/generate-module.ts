@@ -1,24 +1,25 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import {
-  buildContractField,
-  buildMongooseField,
-  buildPrismaField,
-  buildSequelizeField,
-  buildZodField,
-  parseFields
-} from '../utils/fields'
+import { parseFields } from '../utils/fields'
 import {
   appendLineIfMissing,
   insertIntoObjectLiteral
 } from '../utils/files'
+import { formatFiles, REGISTRIES } from '../utils/format'
+import { nextTimestamp, migrationsDir } from '../utils/migrations'
 import { getModuleNames } from '../utils/naming'
 import {
   extForLanguage,
   readProjectConfig
 } from '../utils/project-config'
-import { runPrismaGenerate } from '../utils/prisma'
+import { runPrismaGenerate, writePrismaMigration } from '../utils/prisma'
+import {
+  addPrismaBackRelations,
+  addSequelizeAssociations,
+  fieldTemplateData,
+  resolveTargets
+} from '../utils/relations'
 import {
   getTemplatesRoot,
   renderTemplateFile,
@@ -57,6 +58,12 @@ const GUARDS: Record<Framework, { guardImport: string; guard: string }> = {
   }
 }
 
+const LOGIN_TEST = `
+  test('needs a login', async () => {
+    assert.equal((await app.request('GET', url, undefined, {})).status, 401)
+  })
+`
+
 function renderModuleFile(
   templatePath: string,
   outputPath: string,
@@ -83,6 +90,7 @@ export async function generateModuleCommand(
   const ext = extForLanguage(language)
   const names = getModuleNames(name)
   const fields = parseFields(options.fields)
+  const srcPath = (file: string) => path.join(cwd, 'src', `${file}.${ext}`)
 
   if (options.protected && auth === 'none') {
     throw new Error('--protected needs a project created with --auth.')
@@ -92,13 +100,17 @@ export async function generateModuleCommand(
       `"${name}" is already part of the auth feature. Extend it in src/auth instead.`
     )
   }
-  if (
-    language === 'js' &&
-    JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).type !==
-      'module'
-  ) {
+  if (!fs.existsSync(srcPath('schemas/query.schema'))) {
     throw new Error(
-      'JavaScript projects created before unc.js 1.1.0 are not supported. Create a new one with "unc init".'
+      'This project was created before unc.js 1.1.0. Create a new one with "unc init", or keep using version 1.0.'
+    )
+  }
+  if (['base', 'query'].includes(names.kebab)) {
+    throw new Error(`"${name}" is used by the project itself.`)
+  }
+  if (fs.existsSync(srcPath(`schemas/${names.kebab}.schema`))) {
+    throw new Error(
+      `Module "${names.kebab}" already exists. Edit its files, or delete them first.`
     )
   }
 
@@ -109,6 +121,10 @@ export async function generateModuleCommand(
     )
   }
 
+  const targets = resolveTargets(fields, names, auth !== 'none', (kebab) =>
+    fs.existsSync(srcPath(`schemas/${kebab}.schema`))
+  )
+  const isProtected = Boolean(options.protected)
   const templateData: Record<string, string> = {
     moduleKebab: names.kebab,
     moduleCamel: names.camel,
@@ -124,18 +140,11 @@ export async function generateModuleCommand(
     moduleCreateDto: `${names.singularPascal}CreateDTO`,
     moduleInterface: `I${names.pascal}`,
     moduleModelInterface: `I${names.pascal}Model`,
-    sequelizeFields: fields.map(buildSequelizeField).join(',\n'),
-    mongooseFields: fields.map(buildMongooseField).join(',\n'),
-    prismaFields: fields.map(buildPrismaField).join('\n'),
-    contractFields: fields.map(buildContractField).join('\n'),
-    createDtoFields: fields
-      .map((field) => buildContractField(field).replace(/^  /, ''))
-      .join('\n  '),
-    zodCreateFields: fields
-      .map((field) => `  ${field.name}: ${buildZodField(field)}`)
-      .join(',\n'),
+    ...fieldTemplateData(fields, targets, names, config),
+    isProtected: String(isProtected),
+    loginTest: isProtected ? LOGIN_TEST : '',
     whereId: WHERE_ID[orm],
-    ...(options.protected ? GUARDS[framework] : { guardImport: '', guard: '' }),
+    ...(isProtected ? GUARDS[framework] : { guardImport: '', guard: '' }),
     ...serviceTemplateData(framework, names.pascal, names.camel)
   }
 
@@ -156,6 +165,9 @@ export async function generateModuleCommand(
     ...httpFiles,
     [`orm/${orm}/contract`, `src/contracts/${names.kebab}.interface`],
     ['shared/schema', `src/schemas/${names.kebab}.schema`],
+    ['shared/paths', `src/swagger/paths/${names.kebab}.paths`],
+    ['shared/factory', `tests/factories/${names.kebab}.factory`],
+    ['shared/test', `tests/${names.kebab}.test`],
     ['shared/dto-create', `${dtoDir}/create-${names.singularCamel}.dto`],
     ['shared/dto-update', `${dtoDir}/update-${names.singularCamel}.dto`],
     ['shared/dto-get', `${dtoDir}/get-${names.singularCamel}.dto`],
@@ -164,6 +176,10 @@ export async function generateModuleCommand(
   ]
   if (orm !== 'prisma') {
     files.unshift([`orm/${orm}/model`, `src/models/${names.kebab}.model`])
+  }
+  if (orm === 'sequelize') {
+    const file = `${nextTimestamp(migrationsDir(cwd))}-create-${names.kebab}`
+    files.push(['orm/sequelize/migration', `src/migrations/${file}`])
   }
 
   const moduleTemplates = path.join(getTemplatesRoot(), 'module')
@@ -181,13 +197,32 @@ export async function generateModuleCommand(
 
   // Prisma models live in schema.prisma instead of src/models.
   if (orm === 'prisma') {
-    appendPrismaModel(cwd, templateData)
+    const schemaPath = path.join(cwd, 'prisma/schema.prisma')
+    const previousSchema = fs.readFileSync(schemaPath, 'utf8')
+    const model = renderTemplateFile(
+      path.join(moduleTemplates, 'orm/prisma/model.ts.tpl'),
+      templateData
+    )
+    const schema = addPrismaBackRelations(
+      `${previousSchema}\n${model}`,
+      fields,
+      targets,
+      names
+    )
+    fs.writeFileSync(schemaPath, schema, 'utf8')
     created.push('prisma/schema.prisma (model appended)')
+    const migration = writePrismaMigration(
+      cwd,
+      `create-${names.kebab}`,
+      previousSchema
+    )
+    if (migration) created.push(migration)
   }
 
   const exports: [string, string][] = [
     ['contracts', `${names.kebab}.interface`],
     ['schemas', `${names.kebab}.schema`],
+    ['swagger/paths', `${names.kebab}.paths`],
     ['types/dtos', names.kebab]
   ]
   if (orm !== 'prisma') exports.push(['models', `${names.kebab}.model`])
@@ -211,6 +246,13 @@ export async function generateModuleCommand(
       'Tables',
       names.tableKey,
       `'${names.pascal}'`
+    )
+    addSequelizeAssociations(
+      srcPath('models/associations'),
+      language,
+      fields,
+      targets,
+      names
     )
   }
 
@@ -249,31 +291,16 @@ export async function generateModuleCommand(
     })
   }
 
+
+  if (config.prettier) formatFiles(cwd, [...created, ...REGISTRIES])
   console.log(`Generated ${framework}/${orm} module "${names.kebab}"`)
   console.log('Created:')
   for (const outputRelativePath of created) {
     console.log(`  - ${outputRelativePath}`)
   }
-  if (orm === 'prisma') {
-    runPrismaGenerate(cwd)
-    console.log('\nNext: update the database')
-    console.log('  npx prisma migrate dev')
+  if (orm === 'prisma') runPrismaGenerate(cwd)
+  if (orm !== 'mongoose') {
+    console.log('\nNext: create the table')
+    console.log('  npm run db:migrate')
   }
-}
-
-function appendPrismaModel(cwd: string, templateData: Record<string, string>) {
-  const schemaPath = path.join(cwd, 'prisma/schema.prisma')
-  if (
-    fs
-      .readFileSync(schemaPath, 'utf8')
-      .includes(`model ${templateData.modulePascal} `)
-  ) {
-    return
-  }
-
-  const modelBlock = renderTemplateFile(
-    path.join(getTemplatesRoot(), 'module', 'orm', 'prisma', 'model.ts.tpl'),
-    templateData
-  )
-  fs.appendFileSync(schemaPath, `\n${modelBlock}`, 'utf8')
 }

@@ -1,7 +1,7 @@
 import { Tables } from '@constants'
 import { {{moduleModelInterface}} } from '@contracts'
 import { getDatabaseConnection } from '@loaders'
-import { DataTypes } from 'sequelize'
+import { {{sequelizeImports}} } from 'sequelize'
 
 const {{moduleSingularPascal}} = getDatabaseConnection().define<{{moduleModelInterface}}>(
   Tables.{{moduleTableKey}},

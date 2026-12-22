@@ -3,10 +3,16 @@ import { ExecutionContext, Injectable } from '@nestjs/common'
 import { Reflector } from '@nestjs/core'
 import { AuthGuard as PassportGuard } from '@nestjs/passport'
 
+// @if password
 import { AppError, validateBody } from '@utils'
+// @else
+import { AppError } from '@utils'
+// @end
 
 import { checkDecorators } from './auth.decorators'
+// @if password
 import { loginSchema } from './auth.schema'
+// @end
 
 function getUser<T>(err: unknown, user: T | false | undefined): T {
   if (err) throw err
@@ -14,6 +20,7 @@ function getUser<T>(err: unknown, user: T | false | undefined): T {
   return user
 }
 
+// @if password
 @Injectable()
 export class LocalAuthGuard extends PassportGuard('local') {
   override async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -28,6 +35,7 @@ export class LocalAuthGuard extends PassportGuard('local') {
   }
 }
 
+// @end
 @Injectable()
 export class AuthGuard extends PassportGuard('jwt') {
   constructor(private readonly reflector: Reflector) {

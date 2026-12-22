@@ -23,8 +23,12 @@ export function mapDatabaseError(err: any): AppError | undefined {
     return new AppError(MESSAGES.notFound('Record'), 404)
   if (err.code === 'P2003')
     return new AppError(MESSAGES.REQUEST.INVALID_REFERENCE, 400)
-  // PostgreSQL codes starting with 22 mean a value has the wrong type or size.
-  if (INVALID_VALUE.includes(err.code) || cause?.originalCode?.startsWith('22'))
+  // Value too long, out of range, or of the wrong type: 22xxx in PostgreSQL,
+  // the listed numbers in MySQL.
+  if (
+    INVALID_VALUE.includes(err.code) ||
+    /^(22\w{3}|1264|1292|1366|1406)$/.test(cause?.originalCode ?? '')
+  )
     return new AppError(MESSAGES.REQUEST.INVALID_INPUT, 400)
 
   return undefined

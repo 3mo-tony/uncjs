@@ -9,7 +9,7 @@ import { BaseService } from '{{baseServiceImport}}'
   {{moduleCreateDto}}
 > {
   constructor() {
-    super({{moduleModelName}}, Tables.{{moduleTableKey}})
+    super({{moduleModelName}}, Tables.{{moduleTableKey}}{{relationsArgument}})
   }
 }
 {{serviceInstance}}

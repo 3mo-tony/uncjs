@@ -1,3 +1,4 @@
+// @file password
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 
 // One of OWASP's recommended scrypt settings. It uses 32 MB per hash.

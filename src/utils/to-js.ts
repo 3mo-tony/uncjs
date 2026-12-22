@@ -36,13 +36,15 @@ export function toJs(source: string, dir: string): string {
 }
 
 export function convertProjectToJs(targetDir: string): void {
-  const srcDir = path.join(targetDir, 'src')
-  for (const entry of fs.readdirSync(srcDir, { recursive: true }) as string[]) {
-    if (!entry.endsWith('.ts')) continue
-    const file = path.join(srcDir, entry)
-    const js = toJs(fs.readFileSync(file, 'utf8'), path.dirname(file))
-    fs.writeFileSync(file.replace(/\.ts$/, '.js'), js, 'utf8')
-    fs.unlinkSync(file)
+  for (const folder of ['src', 'tests']) {
+    const dir = path.join(targetDir, folder)
+    for (const entry of fs.readdirSync(dir, { recursive: true }) as string[]) {
+      if (!entry.endsWith('.ts')) continue
+      const file = path.join(dir, entry)
+      const js = toJs(fs.readFileSync(file, 'utf8'), path.dirname(file))
+      fs.writeFileSync(file.replace(/\.ts$/, '.js'), js, 'utf8')
+      fs.unlinkSync(file)
+    }
   }
 
   const tsconfigPath = path.join(targetDir, 'tsconfig.json')
@@ -56,7 +58,8 @@ export function convertProjectToJs(targetDir: string): void {
   packageJson.main = 'src/index.js'
   packageJson.scripts = {
     start: 'node src/index.js',
-    dev: 'node --watch src/index.js'
+    dev: 'node --watch src/index.js',
+    test: 'node --test --test-concurrency=1 "tests/**/*.test.js"'
   }
   packageJson.imports = Object.fromEntries(
     Object.entries(aliases)

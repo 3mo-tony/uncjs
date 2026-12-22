@@ -6,16 +6,34 @@ import {
   ReadOneExtraConfig,
   UpdateExtraConfig
 } from '@contracts'
-import { ActionToTakeIf } from '@types'
-import { QueryFilter, Model, UpdateQuery } from 'mongoose'
+import { ActionToTakeIf, ListQuery } from '@types'
+import { Model, PopulateOptions, QueryFilter, UpdateQuery } from 'mongoose'
 
 import { AppError, logger } from '@utils'
 
 export class BaseService<TDocument extends { deletedAt?: Date | null }, TCreate extends object> {
   constructor(
     private readonly model: Model<TDocument>,
-    private readonly modelName: string
+    private readonly modelName: string,
+    /** Records that can be requested with ?include= */
+    private readonly relations: Record<string, PopulateOptions> = {}
   ) {}
+
+  withRelations(include: string[] = []) {
+    return { populateFields: include.map((name) => this.relations[name]!) }
+  }
+
+  /** One page of records, for a query that was checked by a list schema. */
+  async list({ page, limit, sort, include, ...filter }: ListQuery) {
+    const direction = sort.startsWith('-') ? -1 : 1
+    return this.findAll(filter as QueryFilter<TDocument>, {
+      page,
+      limit,
+      // The id keeps the order stable when values are equal.
+      sort: { [sort.replace('-', '')]: direction, _id: direction },
+      ...this.withRelations(include)
+    })
+  }
 
   private withSoftDelete(
     filter: QueryFilter<TDocument>,
@@ -120,7 +138,11 @@ export class BaseService<TDocument extends { deletedAt?: Date | null }, TCreate 
     const document = await this.model.findOneAndUpdate(
       this.withSoftDelete(filter, extraConfig.includeDeleted),
       item as UpdateQuery<TDocument>,
-      { returnDocument: 'after', session: extraConfig.session as never }
+      {
+        returnDocument: 'after',
+        runValidators: true,
+        session: extraConfig.session as never
+      }
     )
 
     if (

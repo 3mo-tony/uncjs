@@ -1,1 +1,2 @@
-// This folder is used to store Swagger path definitions.
+// One file per module, added by unc generate module
+export {}

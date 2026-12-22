@@ -9,7 +9,13 @@ const requests = new RateLimiterMemory({
   points: env.AUTH_REQUESTS_PER_MINUTE,
   duration: 60
 })
-const emails = new RateLimiterMemory({ points: 3, duration: 60 * 60 })
+const messages = new RateLimiterMemory({
+  points: env.CODES_PER_HOUR,
+  duration: 60 * 60
+})
+// @if twofactor
+const guesses = new RateLimiterMemory({ points: 10, duration: 60 * 60 })
+// @end
 
 async function consume(limiter: RateLimiterMemory, key: string) {
   try {
@@ -37,7 +43,20 @@ export async function limitRequests(ip = ''): Promise<void> {
   }
 }
 
-/** Stops anyone from flooding an inbox: 3 emails of each kind per hour. */
-export function mayEmail(kind: string, email: string): Promise<boolean> {
-  return consume(emails, `${kind}:${email}`)
+/** Stops anyone from flooding an inbox or phone: a few messages of each kind per hour. */
+export function mayMessage(key: string): Promise<boolean> {
+  return consume(messages, key)
 }
+// @if twofactor
+
+/** For someone who already has the password: 10 guesses per hour. */
+export async function limitGuesses(userId: string): Promise<void> {
+  if (!(await consume(guesses, userId))) {
+    throw new AppError(MESSAGES.SECURITY.TOO_MANY_REQUESTS, 429)
+  }
+}
+
+export async function clearGuesses(userId: string): Promise<void> {
+  await guesses.delete(userId)
+}
+// @end

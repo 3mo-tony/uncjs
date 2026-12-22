@@ -1,25 +1,77 @@
 
 model User {
-  id              String      @id @default(cuid())
-  name            String
-  email           String      @unique
-  passwordHash    String
-  role            String      @default("user")
+  id String @id @default(cuid())
+  name String
+  // @if email
+  // @if both
+  email String? @unique
+  // @else
+  email String @unique
+  // @end
   emailVerifiedAt DateTime?
-  createdAt       DateTime    @default(now())
-  updatedAt       DateTime    @updatedAt
-  tokens          AuthToken[]
+  // @end
+  // @if phone
+  // @if both
+  phone String? @unique
+  // @else
+  phone String @unique
+  // @end
+  phoneVerifiedAt DateTime?
+  // @end
+  // @if username
+  username String? @unique
+  // @end
+  // @if password
+  passwordHash String?
+  // @end
+  // @if google
+  googleId String? @unique
+  // @end
+  // @if apple
+  appleId String? @unique
+  // @end
+  // @if otp2
+  otpEnabled Boolean @default(false)
+  // @end
+  // @if totp
+  totpSecret String?
+  totpStep Int?
+  // @end
+  role String @default("user")
+  tokens AuthToken[]
+  // @if passkey
+  passkeys Passkey[]
+  // @end
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@map("auth_users")
 }
 
-/// Logins, email verifications and password resets
+// @if passkey
+model Passkey {
+  id String @id @default(cuid())
+  credentialId String @unique
+  publicKey String
+  counter Int
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("auth_passkeys")
+}
+
+// @end
+/// Logins, codes and everything else that works for a limited time
 model AuthToken {
-  id        String   @id @default(cuid())
-  type      String
-  tokenHash String   @unique
-  userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id String @id @default(cuid())
+  type String
+  tokenHash String @unique
+  /// How often a code was guessed
+  attempts Int @default(0)
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
   expiresAt DateTime
   createdAt DateTime @default(now())
 

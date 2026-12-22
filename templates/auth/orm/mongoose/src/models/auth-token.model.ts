@@ -1,6 +1,6 @@
 import { model, Schema } from 'mongoose'
 
-/** Logins, email verifications and password resets. */
+/** Logins, codes and everything else that works for a limited time. */
 const authTokenSchema = new Schema(
   {
     type: { type: String, required: true },
@@ -11,6 +11,8 @@ const authTokenSchema = new Schema(
       required: true,
       index: true
     },
+    /** How often a code was guessed */
+    attempts: { type: Number, required: true, default: 0 },
     // MongoDB removes expired tokens by itself.
     expiresAt: { type: Date, required: true, expires: 0 }
   },

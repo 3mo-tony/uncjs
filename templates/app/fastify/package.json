@@ -6,13 +6,15 @@
     "build": "tsc && tsc-alias",
     "start": "node dist/index.js",
     "dev": "tsx watch src/index.ts",
-    "start:ts": "tsx src/index.ts"
+    "start:ts": "tsx src/index.ts",
+    "test": "npm run build && tsx --test --test-concurrency=1 \"tests/**/*.test.ts\""
   },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
     "fastify": "^5.12.10",
     "zod": "^4.6.7"
   },

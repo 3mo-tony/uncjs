@@ -1,3 +1,3 @@
-export function defineAssociations() {
-  // Define Sequelize associations here after generating modules.
+export function defineAssociations(): void {
+  // Relations are added here by unc generate module
 }

@@ -1,7 +1,7 @@
 {
   "name": "@3mo.tony/unc.js",
   "version": "1.1.0",
-  "description": "CLI to scaffold Express, Fastify and NestJS REST APIs (TypeScript or JavaScript) with Mongoose, Prisma or Sequelize, JWT, session or Passport auth, and generate CRUD modules",
+  "description": "CLI to scaffold Express, Fastify and NestJS REST APIs (TypeScript or JavaScript) with Mongoose, Prisma or Sequelize, JWT, session or Passport auth, OTP, Google and Apple login, 2FA and passkeys, and generate CRUD modules with relations, migrations, API docs and tests",
   "license": "MIT",
   "type": "commonjs",
   "bin": {
@@ -25,16 +25,18 @@
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/index.ts",
-    "test": "npm run build && node scripts/smoke.mjs",
+    "test": "npm run build && node --test \"test/*.test.mjs\" && node scripts/smoke.mjs",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
     "commander": "^15.1.0",
+    "pluralize": "^8.0.0",
     "prompts": "^2.4.2",
     "typescript": "^6.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/pluralize": "^0.0.33",
     "@types/prompts": "^2.4.9",
     "tsx": "^4.23.16"
   },
@@ -82,7 +84,21 @@
     "i18n",
     "rbac",
     "password-reset",
-    "email-verification"
+    "email-verification",
+    "postgresql",
+    "mysql",
+    "sqlite",
+    "openapi",
+    "swagger",
+    "docker",
+    "migrations",
+    "google-login",
+    "otp",
+    "2fa",
+    "totp",
+    "passkeys",
+    "webauthn",
+    "apple-login"
   ],
   "engines": {
     "node": ">=22.12"

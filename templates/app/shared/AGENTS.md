@@ -1,20 +1,22 @@
 # Working in this project
 
-REST API scaffolded with [unc.js](https://uncjs.vercel.app). `.uncjs.json` records the framework (`express`, `fastify` or `nest`), language, ORM, auth and tooling.
+REST API scaffolded with [unc.js](https://uncjs.vercel.app). `.uncjs.json` records the framework (`express`, `fastify` or `nest`), language, ORM, database, auth and tooling.
 
 ## Add a resource
 
 Generate it instead of writing the files by hand:
 
 ```bash
-npx @3mo.tony/unc.js generate module products --fields "name:string,price:number,notes:string:optional"
+npx @3mo.tony/unc.js generate module products --fields "name:string:unique,price:decimal,status:enum:draft/live,categoryId:ref:categories"
+npm run db:migrate   # Prisma and Sequelize
 ```
 
-- Field types: `string`, `number`, `boolean`, `date`. Always quote `--fields`.
-- This creates the model, service, controller, routes, Zod schemas, contract and DTOs, and serves them at `/api/v1/products`.
-- Running it again for the same name overwrites that module's files.
-- Prisma: the model is added to `prisma/schema.prisma`. Run `npx prisma migrate dev` afterwards.
-- Sequelize: no migration is generated, so create the table yourself.
+- Field types: `string`, `text`, `number`, `int`, `decimal`, `boolean`, `date`, `enum:a/b`, `ref:<module>`, and lists such as `string[]`. Options: `:optional`, `:unique`. Always quote `--fields`.
+- Names of `ref` fields end in `Id`. Generate the module they point to first. With auth, `ownerId:ref:users` points to the user.
+- This creates the model, migration, service, controller, routes, Zod schemas, contract, DTOs, API docs and tests, and serves them at `/api/v1/products`.
+- It fails if the module already exists. Edit its files instead.
+- To add login options, languages, Docker or linting, commit and run `npx @3mo.tony/unc.js add` with flags such as `--auth jwt`, `--social google`, `--2fa totp`, `--locales fr` or `--docker`. Don't write them by hand.
+- Changing fields later: update the model, contract and schema, then add a migration. Prisma: `npx prisma migrate dev --name <change>`. Sequelize: a new file in `src/migrations/` named like the others.
 - Add `--protected` to require a logged-in user for every route of the module (projects with auth only).
 
 ## Conventions
@@ -22,6 +24,9 @@ npx @3mo.tony/unc.js generate module products --fields "name:string,price:number
 - Keep business logic in services and HTTP code in controllers.
 - Services extend `BaseService` (`src/services/base.service`), which already provides CRUD. Add methods only for custom behavior.
 - Logic that spans several models goes in `src/combined-services/`.
+- List routes accept `page`, `limit`, `sort`, `include` and filters. What is allowed is set in the module's schema.
+- API docs are at `/docs`, built from the Zod schemas in `src/swagger/paths/`. They are off in production.
+- `/health`, security headers and CORS (`CORS_ORIGINS`) are already there.
 - Each shared folder has an index file that re-exports its files. Update it when adding a file by hand.
 - Express and Fastify: controllers are in `src/controllers/`, routes in `src/routes/`.
 - NestJS: each resource has its own folder (`src/products/`) with a module, controller and injectable service.
@@ -38,15 +43,18 @@ npx @3mo.tony/unc.js generate module products --fields "name:string,price:number
 
 Only when `auth` in `.uncjs.json` is not `none`. Everything is in `src/auth/`, served under `/api/v1/auth`.
 
-- The `User` model already exists, with registration, login, email verification, password reset and profile. Don't generate a `users` module. To add a user field, change the user model, `auth.types`, `auth.store` and `auth.schema`.
-- Express: `requireAuth`, then `requireRole('admin')` or `requireVerifiedEmail`, from `@auth`. The user is in `req.user`.
+- `login` in `.uncjs.json` lists what users log in with, how, and which second factors they can turn on. The routes are in the API docs.
+- The `User` model already exists. Don't generate a `users` module. To add a user field, change the user model, `auth.types`, `auth.store` and `auth.schema`, and add a migration.
+- `authStore` returns a `StoredUser` with secrets. Only send `toProfile(user)` to clients.
+- Every way to log in must end in `authService.startLogin(user)`, which asks for the second factor. Never call `createLogin` yourself.
+- Express: `requireAuth`, then `requireRole('admin')` or `requireVerified`, from `@auth`. The user is in `req.user`.
 - Fastify: the same names, used as `onRequest` hooks.
-- NestJS: `@UseGuards(AuthGuard)`, `@Roles('admin')`, `@VerifiedEmail()` and `@CurrentUser()` from `@auth`.
+- NestJS: `@UseGuards(AuthGuard)`, `@Roles('admin')`, `@Verified()` and `@CurrentUser()` from `@auth`.
 - Being logged in does not make a record yours. Check ownership in the service.
 - Never return `passwordHash`, and never accept `role` from a request body.
-- With `jwt` and `passport`, a changed role or verified email shows up in the access token after the next refresh.
-- Sequelize: create the tables with `migrations/001-auth.sql`. Prisma: `npx prisma migrate dev`.
-- Without `SMTP_URL`, emails are printed in the log. Their text is in `mailer`.
+- With `jwt` and `passport`, a changed role or verified address shows up in the access token after the next refresh.
+- Social logins are on when `GOOGLE_CLIENT_ID` or `APPLE_CLIENT_ID` is set.
+- Codes are printed in the log until `SMTP_URL` is set for emails, and a provider is connected in `src/auth/sms` for SMS.
 
 ## Imports
 
@@ -60,6 +68,8 @@ Settings come from `.env`, which git ignores. Variables that are already set win
 ## Check your work
 
 ```bash
-npm run build   # TypeScript only
+npm test        # builds, then runs tests/ against TEST_DATABASE_URL
 npm run lint    # when ESLint is enabled
 ```
+
+Every module has tests in `tests/` and a factory in `tests/factories/`. They call the real app over HTTP. Update them when you change a module.

@@ -7,71 +7,62 @@ import prompts from 'prompts'
 
 import {
   Auth,
+  Database,
   Framework,
+  IDENTIFIERS,
   Language,
   Locale,
+  LOGIN_METHODS,
+  LoginConfig,
   Orm,
-  ProjectConfig
+  ProjectConfig,
+  SECOND_FACTORS,
+  SOCIAL_LOGINS
 } from '../types'
 import { authDependencies, writeAuthFiles, writeEnvFiles } from '../utils/auth'
+import {
+  databaseDependencies,
+  databaseScripts
+} from '../utils/databases'
+import { writeDockerFiles } from '../utils/docker'
 import { copyDirectory } from '../utils/files'
+import { formatFiles } from '../utils/format'
 import { writeOrmArtifacts, writeOrmProjectFiles } from '../utils/orm-artifacts'
 import { normalizeLocales, writeLocales } from '../utils/locales'
-import { runPrismaGenerate } from '../utils/prisma'
+import { runPrismaGenerate, writePrismaMigration } from '../utils/prisma'
 import {
+  checkDatabase,
   normalizeAuth,
+  normalizeDatabase,
   normalizeFramework,
   normalizeLanguage,
+  normalizeList,
   normalizeOrm,
+  resolveLogin,
   writeProjectConfig
 } from '../utils/project-config'
+import { LOGIN_QUESTIONS } from '../utils/questions'
 import { getTemplatesRoot } from '../utils/template'
+import { writeTestHelper } from '../utils/tests'
 import { convertProjectToJs } from '../utils/to-js'
 
 interface InitOptions {
   yes?: boolean
   framework?: string
   auth?: string
+  identifiers?: string
+  login?: string
+  social?: string
+  '2fa'?: string
   locales?: string
   language?: string
   orm?: string
+  database?: string
+  docker?: boolean
   eslint?: boolean
   prettier?: boolean
   husky?: boolean
   force?: boolean
-}
-
-const ORM_DEPENDENCIES: Record<
-  Orm,
-  {
-    dependencies: Record<string, string>
-    devDependencies: Record<string, string>
-    scripts?: Record<string, string>
-  }
-> = {
-  mongoose: {
-    dependencies: { mongoose: '^9.13.6' },
-    devDependencies: {}
-  },
-  sequelize: {
-    dependencies: {
-      pg: '^8.23.1',
-      'pg-hstore': '^2.3.4',
-      sequelize: '^6.37.8'
-    },
-    devDependencies: { '@types/pg': '^8.23.1' }
-  },
-  prisma: {
-    dependencies: { 
-      '@prisma/adapter-pg': '^7.10.1',
-      '@prisma/client': '^7.10.1'
-     },
-    devDependencies: { prisma: '^7.10.1' },
-    scripts: {
-      'prisma:generate': 'prisma generate',
-      'prisma:migrate': 'prisma migrate dev'
-    }
-  }
 }
 
 const ESLINT_DEPS_TS: Record<string, string> = {
@@ -121,16 +112,9 @@ function isInteractive(options: InitOptions): boolean {
   return Boolean(process.stdin.isTTY) && !options.yes
 }
 
-async function resolveInitChoices(options: InitOptions): Promise<{
-  language: Language
-  framework: Framework
-  orm: Orm
-  auth: Auth
-  locales: Locale[]
-  eslint: boolean
-  prettier: boolean
-  husky: boolean
-}> {
+type Choices = Omit<ProjectConfig, 'version'>
+
+async function resolveInitChoices(options: InitOptions): Promise<Choices> {
   const framework = options.framework
     ? normalizeFramework(options.framework)
     : undefined
@@ -140,7 +124,26 @@ async function resolveInitChoices(options: InitOptions): Promise<{
       ? 'ts'
       : undefined
   const orm = options.orm ? normalizeOrm(options.orm) : undefined
+  const database = options.database
+    ? normalizeDatabase(options.database)
+    : undefined
+  if (orm && database) checkDatabase(orm, database)
   const auth = options.auth ? normalizeAuth(options.auth) : undefined
+  const read = <T extends string>(
+    option: 'identifiers' | 'login' | 'social' | '2fa',
+    allowed: readonly T[]
+  ) =>
+    options[option] === undefined
+      ? undefined
+      : normalizeList(options[option], allowed, `--${option}`)
+  const chosenLogin = {
+    identifiers: read('identifiers', IDENTIFIERS),
+    loginMethods: read('login', LOGIN_METHODS),
+    social: read('social', SOCIAL_LOGINS),
+    twoFactor: read('2fa', SECOND_FACTORS)
+  }
+  // Fail before asking anything.
+  if (auth) resolveLogin(auth, chosenLogin)
   const locales =
     options.locales === undefined ? undefined : normalizeLocales(options.locales)
 
@@ -151,6 +154,13 @@ async function resolveInitChoices(options: InitOptions): Promise<{
   if (framework === 'fastify' && auth === 'passport') {
     throw new Error('Passport is not available for Fastify. Use --auth jwt or session.')
   }
+
+  const askLogin =
+    (name: keyof LoginConfig) =>
+    (_previous: unknown, values: prompts.Answers<string>) =>
+      chosenLogin[name] || (auth ?? values.auth) === 'none'
+        ? null
+        : ('multiselect' as const)
 
   // Agents and CI have no terminal to answer prompts, so fall back to the defaults below.
   const answers: prompts.Answers<string> = !isInteractive(options) ? {} : await prompts(
@@ -191,8 +201,20 @@ async function resolveInitChoices(options: InitOptions): Promise<{
         message: 'Which ORM do you want to use?',
         choices: [
           { title: 'Mongoose (MongoDB)', value: 'mongoose' },
-          { title: 'Prisma', value: 'prisma' },
-          { title: 'Sequelize (PostgreSQL)', value: 'sequelize' }
+          { title: 'Prisma (PostgreSQL, MySQL, SQLite)', value: 'prisma' },
+          { title: 'Sequelize (PostgreSQL, MySQL, SQLite)', value: 'sequelize' }
+        ],
+        initial: 0
+      },
+      {
+        type: (_previous, values) =>
+          database || (orm ?? values.orm) === 'mongoose' ? null : 'select',
+        name: 'database',
+        message: 'Which database do you want to use?',
+        choices: [
+          { title: 'PostgreSQL', value: 'postgres' },
+          { title: 'MySQL', value: 'mysql' },
+          { title: 'SQLite (a file, nothing to install)', value: 'sqlite' }
         ],
         initial: 0
       },
@@ -212,6 +234,15 @@ async function resolveInitChoices(options: InitOptions): Promise<{
         ],
         initial: 0
       },
+      ...LOGIN_QUESTIONS.map((question) => ({
+        ...question,
+        // Email and password are the usual choice.
+        choices: question.choices.map((choice) => ({
+          ...choice,
+          selected: ['email', 'password'].includes(choice.value)
+        })),
+        type: askLogin(question.name)
+      })),
       {
         type: locales ? null : 'multiselect',
         name: 'locales',
@@ -223,6 +254,12 @@ async function resolveInitChoices(options: InitOptions): Promise<{
         ],
         instructions: false,
         hint: 'Space to select, Enter to continue'
+      },
+      {
+        type: options.docker === undefined ? 'confirm' : null,
+        name: 'docker',
+        message: 'Would you like to use Docker?',
+        initial: true
       },
       {
         type: options.eslint === undefined ? 'confirm' : null,
@@ -250,11 +287,31 @@ async function resolveInitChoices(options: InitOptions): Promise<{
     }
   )
 
+  const chosenOrm: Orm =
+    orm ??
+    answers.orm ??
+    // A database other than MongoDB rules out the default ORM.
+    (database && database !== 'mongodb' ? 'prisma' : 'mongoose')
+  const chosenDatabase: Database =
+    database ??
+    answers.database ??
+    (chosenOrm === 'mongoose' ? 'mongodb' : 'postgres')
+  checkDatabase(chosenOrm, chosenDatabase)
+  const chosenAuth: Auth = auth ?? answers.auth ?? 'none'
+
   return {
     language: language ?? answers.language ?? 'ts',
     framework: framework ?? answers.framework ?? 'express',
-    orm: orm ?? answers.orm ?? 'mongoose',
-    auth: auth ?? answers.auth ?? 'none',
+    orm: chosenOrm,
+    database: chosenDatabase,
+    docker: options.docker ?? answers.docker ?? true,
+    auth: chosenAuth,
+    login: resolveLogin(chosenAuth, {
+      identifiers: chosenLogin.identifiers ?? answers.identifiers,
+      loginMethods: chosenLogin.loginMethods ?? answers.loginMethods,
+      social: chosenLogin.social ?? answers.social,
+      twoFactor: chosenLogin.twoFactor ?? answers.twoFactor
+    }),
     locales: locales ?? normalizeLocales(answers.locales ?? []),
     eslint: options.eslint ?? answers.eslint ?? true,
     prettier: options.prettier ?? answers.prettier ?? true,
@@ -313,7 +370,8 @@ function applyTooling(
       packageJson.devDependencies,
       HUSKY_DEPS
     )
-    packageJson.scripts.prepare = 'husky'
+    // Husky is not installed in production, where this must not fail.
+    packageJson.scripts.prepare = 'husky || exit 0'
     const lintStaged: Record<string, string[]> = {}
     if (eslint) {
       lintStaged[`*.${ext}`] = [`eslint --fix`]
@@ -326,21 +384,10 @@ function applyTooling(
 
     const huskyDir = path.join(targetDir, '.husky')
     fs.mkdirSync(huskyDir, { recursive: true })
-    const preCommitSrc = path.join(
-      templatesRoot,
-      'tooling',
-      'husky',
-      'pre-commit'
+    fs.copyFileSync(
+      path.join(templatesRoot, 'tooling/husky/pre-commit'),
+      path.join(huskyDir, 'pre-commit')
     )
-    const preCommitDest = path.join(huskyDir, 'pre-commit')
-    if (fs.existsSync(preCommitSrc)) {
-      fs.copyFileSync(preCommitSrc, preCommitDest)
-    } else {
-      fs.writeFileSync(
-        preCommitDest,
-        `#!/usr/bin/env sh\n. "$(dirname -- "$0")/_/husky.sh"\nnpx lint-staged\n`
-      )
-    }
   }
 
   writePackageJson(packageJsonPath, packageJson)
@@ -350,7 +397,9 @@ function applyFeatureDeps(
   targetDir: string,
   framework: Framework,
   orm: Orm,
+  database: Database,
   auth: Auth,
+  login: LoginConfig,
   language: Language,
   projectName: string
 ) {
@@ -358,8 +407,8 @@ function applyFeatureDeps(
   const packageJson = readPackageJson(packageJsonPath)
   packageJson.name = projectName
 
-  const ormDeps = ORM_DEPENDENCIES[orm]
-  const authDeps = authDependencies(auth, framework)
+  const ormDeps = databaseDependencies(orm, database)
+  const authDeps = authDependencies(auth, framework, login)
 
   packageJson.dependencies = mergeDeps(
     packageJson.dependencies,
@@ -376,17 +425,21 @@ function applyFeatureDeps(
     }
   }
 
-  if (ORM_DEPENDENCIES[orm].scripts) {
-    packageJson.scripts = {
-      ...packageJson.scripts,
-      ...ORM_DEPENDENCIES[orm].scripts
+  Object.assign(packageJson.scripts, databaseScripts(orm, language))
+  // These packages ask for versions with known vulnerabilities.
+  if (orm === 'sequelize') {
+    packageJson.overrides = {
+      sequelize: { uuid: '^11.1.1' },
+      ...(database === 'sqlite' && { tar: '^8.1.12' })
     }
+  } else if (orm === 'prisma') {
+    packageJson.overrides = { effect: '^3.22.1', mysql2: '^3.27.0' }
   }
 
   writePackageJson(packageJsonPath, packageJson)
 }
 
-function installDependencies(targetDir: string, orm: Orm): boolean {
+export function installDependencies(targetDir: string): boolean {
   console.log('\nInstalling dependencies...')
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm'
   const result = spawnSync(npm, ['install'], {
@@ -402,11 +455,68 @@ function installDependencies(targetDir: string, orm: Orm): boolean {
     return false
   }
 
-  if (orm === 'prisma') {
-    runPrismaGenerate(targetDir)
-  }
-
   return true
+}
+
+/** Everything that comes from the templates, before dependencies and settings are added. */
+function renderSources(stagingDir: string, choices: Choices): void {
+  const appTemplates = path.join(getTemplatesRoot(), 'app')
+  copyDirectory(path.join(appTemplates, 'shared'), stagingDir)
+  copyDirectory(path.join(appTemplates, choices.framework), stagingDir)
+  // npm strips .gitignore from published packages, so the template ships without the dot.
+  fs.renameSync(
+    path.join(stagingDir, 'gitignore'),
+    path.join(stagingDir, '.gitignore')
+  )
+  writeOrmProjectFiles(stagingDir, choices.orm, choices.database)
+  writeOrmArtifacts(stagingDir, choices.orm, 'ts')
+  writeAuthFiles(
+    stagingDir,
+    choices.auth,
+    choices.framework,
+    choices.orm,
+    choices.database,
+    choices.login
+  )
+  writeTestHelper(stagingDir, choices)
+  writeLocales(stagingDir, choices.locales, 'ts')
+  if (choices.language === 'js') {
+    convertProjectToJs(stagingDir)
+  }
+}
+
+function writeSettings(targetDir: string, choices: Choices): void {
+  applyFeatureDeps(
+    targetDir,
+    choices.framework,
+    choices.orm,
+    choices.database,
+    choices.auth,
+    choices.login,
+    choices.language,
+    path.basename(targetDir)
+  )
+  applyTooling(
+    targetDir,
+    choices.language,
+    choices.eslint,
+    choices.prettier,
+    choices.husky
+  )
+  writeEnvFiles(
+    targetDir,
+    choices.orm,
+    choices.database,
+    choices.auth,
+    choices.login
+  )
+  if (choices.docker) writeDockerFiles(targetDir, choices)
+}
+
+/** A whole new project in an empty folder, without installing anything. */
+export function renderProject(dir: string, choices: Choices): void {
+  renderSources(dir, choices)
+  writeSettings(dir, choices)
 }
 
 export async function initCommand(name: string, options: InitOptions) {
@@ -442,80 +552,60 @@ export async function initCommand(name: string, options: InitOptions) {
   // Built in a temp folder so converting to JavaScript never touches the user's own files.
   const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uncjs-'))
   try {
-    const appTemplates = path.join(getTemplatesRoot(), 'app')
-    copyDirectory(path.join(appTemplates, 'shared'), stagingDir)
-    copyDirectory(path.join(appTemplates, choices.framework), stagingDir)
-    // npm strips .gitignore from published packages, so the template ships without the dot.
-    fs.renameSync(
-      path.join(stagingDir, 'gitignore'),
-      path.join(stagingDir, '.gitignore')
-    )
-    writeOrmProjectFiles(stagingDir, choices.orm)
-    writeOrmArtifacts(stagingDir, choices.orm, 'ts')
-    writeAuthFiles(
-      stagingDir,
-      choices.auth,
-      choices.framework,
-      choices.orm
-    )
-    writeLocales(stagingDir, choices.locales, 'ts')
-    if (choices.language === 'js') {
-      convertProjectToJs(stagingDir)
-    }
+    renderSources(stagingDir, choices)
     copyDirectory(stagingDir, targetDir)
   } finally {
     fs.rmSync(stagingDir, { recursive: true, force: true })
   }
 
-  applyFeatureDeps(
-    targetDir,
-    choices.framework,
-    choices.orm,
-    choices.auth,
-    choices.language,
-    path.basename(targetDir)
-  )
-  applyTooling(
-    targetDir,
-    choices.language,
-    choices.eslint,
-    choices.prettier,
-    choices.husky
-  )
-  writeEnvFiles(targetDir, choices.orm, choices.auth)
+  writeSettings(targetDir, choices)
   const config: Omit<ProjectConfig, 'version'> = {
     language: choices.language,
     framework: choices.framework,
     orm: choices.orm,
+    database: choices.database,
     auth: choices.auth,
+    login: choices.login,
     locales: choices.locales,
+    docker: choices.docker,
     eslint: choices.eslint,
     prettier: choices.prettier,
     husky: choices.husky
   }
   writeProjectConfig(config, targetDir)
 
-  const installed = installDependencies(targetDir, choices.orm)
+  const installed = installDependencies(targetDir)
+  if (installed && choices.orm === 'prisma') {
+    if (choices.auth !== 'none') writePrismaMigration(targetDir, 'create-auth')
+    runPrismaGenerate(targetDir)
+  }
+  if (choices.prettier) {
+    formatFiles(targetDir, ['src', 'tests', 'prisma.config.ts'])
+  }
 
   const cdName = name === '.' ? path.basename(targetDir) : name
   console.log(
-    `\nCreated ${choices.framework}/${choices.language}/${choices.orm} app at ${targetDir}`
+    `\nCreated ${choices.framework}/${choices.language}/${choices.orm}/${choices.database} app at ${targetDir}`
   )
   console.log('\nNext steps:')
   console.log(`  cd ${cdName}`)
-  console.log('  Set DATABASE_URL in .env')
   if (!installed) {
     console.log('  npm install')
     if (choices.orm === 'prisma') {
+      if (choices.auth !== 'none') {
+        console.log('  npx prisma migrate dev --name create-auth')
+      }
       console.log('  npx prisma generate')
     }
   }
-  if (choices.auth !== 'none' && choices.orm === 'prisma') {
-    console.log('  npx prisma migrate dev')
+  if (choices.database !== 'sqlite') {
+    console.log(
+      choices.docker
+        ? '  docker compose up -d --wait db   (or set DATABASE_URL in .env)'
+        : '  Set DATABASE_URL in .env'
+    )
   }
-  if (choices.auth !== 'none' && choices.orm === 'sequelize') {
-    console.log('  Create the auth tables with migrations/001-auth.sql')
-  }
-  console.log('  unc generate module events --fields name:string')
-  console.log('  npm run dev')
+  console.log('  unc generate module events --fields "name:string,startsAt:date"')
+  if (choices.orm !== 'mongoose') console.log('  npm run db:migrate')
+  console.log('  npm run dev               (API docs at /docs)')
 }

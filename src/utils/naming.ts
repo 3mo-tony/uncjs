@@ -1,3 +1,5 @@
+import pluralize from 'pluralize'
+
 export interface ModuleNames {
   raw: string
   kebab: string
@@ -31,24 +33,16 @@ function toPascal(value: string): string {
   return camel.charAt(0).toUpperCase() + camel.slice(1)
 }
 
-function toSingular(value: string): string {
-  if (value.endsWith('ies')) {
-    return value.slice(0, -3) + 'y'
-  }
-  if (value.endsWith('ses') || value.endsWith('xes') || value.endsWith('zes')) {
-    return value.slice(0, -2)
-  }
-  if (value.endsWith('s') && value.length > 1) {
-    return value.slice(0, -1)
-  }
-  return value
-}
-
 export function getModuleNames(name: string): ModuleNames {
   const kebab = toKebab(name)
+  if (!/^[a-z][a-z0-9]*(-[a-z0-9]+)*$/.test(kebab)) {
+    throw new Error(
+      `Invalid module name "${name}". Use letters, digits and dashes, starting with a letter, such as order-items.`
+    )
+  }
   const camel = toCamel(name)
   const pascal = toPascal(name)
-  const singularCamel = toSingular(camel)
+  const singularCamel = pluralize.singular(camel)
   const singularPascal = toPascal(singularCamel)
 
   return {

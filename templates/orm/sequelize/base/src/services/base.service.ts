@@ -6,10 +6,11 @@ import {
   ReadOneExtraConfig,
   UpdateExtraConfig
 } from '@contracts'
-import { ActionToTakeIf } from '@types'
+import { ActionToTakeIf, ListQuery } from '@types'
 import {
   Attributes,
   Filterable,
+  IncludeOptions,
   Model,
   ModelStatic,
   WhereOptions
@@ -20,8 +21,32 @@ import { AppError, logger } from '@utils'
 export class BaseService<T extends Model, TCreate extends object> {
   constructor(
     private readonly model: ModelStatic<T>,
-    private readonly modelName: string
+    private readonly modelName: string,
+    /** Records that can be requested with ?include= */
+    private readonly relations: Record<string, IncludeOptions> = {}
   ) {}
+
+  withRelations(include: string[] = []) {
+    return { populateFields: include.map((name) => this.relations[name]!) }
+  }
+
+  /** One page of records, for a query that was checked by a list schema. */
+  async list({ page, limit, sort, include, ...filter }: ListQuery) {
+    const direction = sort.startsWith('-') ? 'DESC' : 'ASC'
+    return this.findAll(
+      { where: filter as WhereOptions<Attributes<T>> },
+      {
+        page,
+        limit,
+        // The id keeps the order stable when values are equal.
+        sort: [
+          [sort.replace('-', ''), direction],
+          ['id', direction]
+        ],
+        ...this.withRelations(include)
+      }
+    )
+  }
 
   async findAll(
     filter: Filterable<Attributes<T>>,
@@ -33,7 +58,9 @@ export class BaseService<T extends Model, TCreate extends object> {
         ...filter.where
       },
       include: populateFields,
-      order: sort
+      order: sort,
+      limit,
+      offset: (page - 1) * limit
     })
 
     const totalResults = await this.count(filter)

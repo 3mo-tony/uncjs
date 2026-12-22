@@ -1,125 +1,114 @@
-import { FieldType, ModuleField } from '../types'
+import { ModuleField, ScalarType } from '../types'
 
-const DEFAULT_FIELDS: ModuleField[] = [{ name: 'name', type: 'string' }]
-const FIELD_TYPES = new Set<string>(['string', 'number', 'boolean', 'date'])
+const SCALARS: ScalarType[] = [
+  'string',
+  'text',
+  'number',
+  'int',
+  'decimal',
+  'boolean',
+  'date'
+]
+const LISTS: ScalarType[] = ['string', 'number', 'int', 'boolean']
+const TYPES_HELP = `${SCALARS.join(', ')}, enum:a/b/c, or ref:module`
 
-/** Matches `name:type` or `name:type:optional` (comma or whitespace separated). */
-const FIELD_TOKEN_RE =
-  /([A-Za-z_][\w]*)\s*:\s*(string|number|boolean|date)(?:\s*:\s*(optional))?/gi
+/** Added to every module, or used by the list query, the ORMs or JavaScript itself. */
+const RESERVED = new Set([
+  'id',
+  'createdAt',
+  'updatedAt',
+  'deletedAt',
+  'page',
+  'limit',
+  'sort',
+  'include',
+  'constructor',
+  'prototype',
+  'collection',
+  'dataValues',
+  'errors',
+  'get',
+  'init',
+  'isNew',
+  'model',
+  'save',
+  'schema',
+  'sequelize',
+  'set',
+  'toJSON',
+  'toObject',
+  'update',
+  'validate'
+])
 
+function parseField(token: string): ModuleField {
+  const [name = '', rawType = '', ...rest] = token.split(':')
+  const fail = (reason: string): never => {
+    throw new Error(`Invalid field "${token}": ${reason}`)
+  }
+
+  if (!/^[a-z][A-Za-z0-9]*$/.test(name)) {
+    fail('names are camelCase letters and digits, such as startsAt')
+  }
+  if (RESERVED.has(name)) fail(`"${name}" is reserved`)
+
+  const list = rawType.endsWith('[]')
+  const type = rawType.replace(/\[\]$/, '').toLowerCase() as ModuleField['type']
+  const field: ModuleField = {
+    name,
+    type,
+    list,
+    optional: false,
+    unique: false,
+    values: []
+  }
+
+  if (type === 'enum') {
+    const values = (rest.shift() ?? '').split(/[/|]/).filter(Boolean)
+    if (values.length < 2) fail('list the values, such as status:enum:draft/live')
+    if (!values.every((value) => /^[\w-]+$/.test(value))) {
+      fail('enum values may only contain letters, digits, - and _')
+    }
+    field.values = [...new Set(values)]
+  } else if (type === 'ref') {
+    field.target = rest.shift() || fail('name the module, such as authorId:ref:users')
+    if (!/^[a-z]\w*Id$/.test(name)) {
+      fail('names of references end in Id, such as authorId')
+    }
+  } else if (!SCALARS.includes(type)) {
+    fail(`unknown type "${rawType}". Use ${TYPES_HELP}`)
+  }
+  if (list && !LISTS.includes(type as ScalarType)) {
+    fail(`lists can only contain ${LISTS.join(', ')}`)
+  }
+
+  for (const modifier of rest) {
+    if (modifier === 'optional') field.optional = true
+    else if (modifier === 'unique') field.unique = true
+    else fail(`unknown option "${modifier}". Use optional or unique`)
+  }
+  if (field.unique && (list || ['text', 'boolean'].includes(type))) {
+    fail(`${list ? 'lists' : type} cannot be unique`)
+  }
+  return field
+}
+
+/** Fields are separated by commas or spaces (PowerShell turns unquoted commas into spaces). */
 export function parseFields(input?: string): ModuleField[] {
-  if (!input?.trim()) {
-    return DEFAULT_FIELDS
-  }
+  const tokens = (input ?? '')
+    .replace(/\s*:\s*/g, ':')
+    .split(/[\s,]+/)
+    .filter(Boolean)
+  const fields = (tokens.length ? tokens : ['name:string']).map(parseField)
 
-  // PowerShell turns unquoted `a,b,c` into a space-joined string before Node sees it.
-  // Match field tokens instead of only splitting on commas.
-  const fields: ModuleField[] = []
-  const seen = new Set<string>()
-
-  for (const match of input.matchAll(FIELD_TOKEN_RE)) {
-    const name = match[1]
-    const type = match[2].toLowerCase() as FieldType
-    const optional = match[3]?.toLowerCase() === 'optional'
-
-    if (!FIELD_TYPES.has(type)) {
-      throw new Error(`Unsupported field type "${match[2]}" for field "${name}"`)
-    }
-
-    if (seen.has(name)) {
-      throw new Error(`Duplicate field name "${name}"`)
-    }
-    seen.add(name)
-
-    fields.push({ name, type, optional })
-  }
-
-  if (fields.length === 0) {
-    throw new Error(
-      `Invalid fields: "${input}". Use name:type or name:type:optional (comma-separated). On PowerShell, quote the value: --fields "name:string,startsAt:date"`
-    )
-  }
-
+  const names = fields.flatMap((field) =>
+    field.type === 'ref' ? [field.name, relationName(field)] : [field.name]
+  )
+  const duplicate = names.find((name, index) => names.indexOf(name) !== index)
+  if (duplicate) throw new Error(`Duplicate field name "${duplicate}"`)
   return fields
 }
 
-export function buildSequelizeField(field: ModuleField): string {
-  const typeMap: Record<FieldType, string> = {
-    string: 'DataTypes.STRING',
-    number: 'DataTypes.DOUBLE',
-    boolean: 'DataTypes.BOOLEAN',
-    date: 'DataTypes.DATE'
-  }
-
-  const lines = [
-    `    ${field.name}: {`,
-    `      type: ${typeMap[field.type]},`,
-    `      allowNull: ${field.optional ? 'true' : 'false'}`
-  ]
-
-  if (field.type === 'boolean' && !field.optional) {
-    lines[lines.length - 1] += ','
-    lines.push(`      defaultValue: false`)
-  }
-
-  lines.push(`    }`)
-  return lines.join('\n')
-}
-
-export function buildMongooseField(field: ModuleField): string {
-  const typeMap: Record<FieldType, string> = {
-    string: 'String',
-    number: 'Number',
-    boolean: 'Boolean',
-    date: 'Date'
-  }
-
-  const parts = [
-    `type: ${typeMap[field.type]}`,
-    `required: ${field.optional ? 'false' : 'true'}`
-  ]
-
-  if (field.type === 'boolean' && !field.optional) {
-    parts.push('default: false')
-  }
-
-  return `    ${field.name}: { ${parts.join(', ')} }`
-}
-
-export function buildContractField(field: ModuleField): string {
-  const optional = field.optional ? '?' : ''
-  const typeMap: Record<FieldType, string> = {
-    string: 'string',
-    number: 'number',
-    boolean: 'boolean',
-    date: 'Date'
-  }
-
-  return `  ${field.name}${optional}: ${typeMap[field.type]}`
-}
-
-export function buildZodField(field: ModuleField): string {
-  const typeMap: Record<FieldType, string> = {
-    string: 'z.string()',
-    number: 'z.number()',
-    boolean: 'z.boolean()',
-    date: 'z.coerce.date()'
-  }
-
-  const base = typeMap[field.type]
-  return field.optional ? `${base}.optional()` : base
-}
-
-export function buildPrismaField(field: ModuleField): string {
-  const typeMap: Record<FieldType, string> = {
-    string: 'String',
-    number: 'Float',
-    boolean: 'Boolean',
-    date: 'DateTime'
-  }
-
-  const optional = field.optional ? '?' : ''
-  const defaultValue =
-    field.type === 'boolean' && !field.optional ? ' @default(false)' : ''
-  return `  ${field.name} ${typeMap[field.type]}${optional}${defaultValue}`
-}
+/** authorId -> author */
+export const relationName = (field: ModuleField): string =>
+  field.name.replace(/Id$/, '')

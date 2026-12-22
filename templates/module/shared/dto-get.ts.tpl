@@ -10,4 +10,5 @@ export type Get{{moduleSingularPascal}}Response = {
 export type GetAll{{modulePascal}}Response = {
   message: string
   data: unknown[]
+  meta: { page: number; limit: number; total: number; totalPages: number }
 }

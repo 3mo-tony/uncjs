@@ -6,7 +6,7 @@ export const messages: Record<MessageKey, string> = {
   duplicate: 'Cette valeur est déjà utilisée : {name}',
   invalid: 'Valeur non valide : {name}',
   invalidInput: 'Certaines informations envoyées ne sont pas valides',
-  invalidReference: 'Référence à un enregistrement qui n’existe pas',
+  invalidReference: 'Référence à un enregistrement qui n’existe pas, ou dont d’autres dépendent encore',
   malformedRequest: 'La requête n’a pas pu être lue',
   routeNotFound: 'Cette adresse n’existe pas',
   payloadTooLarge: 'La requête est trop volumineuse',
@@ -15,12 +15,12 @@ export const messages: Record<MessageKey, string> = {
   tooManyRequests: 'Trop de tentatives. Veuillez réessayer plus tard.',
   internalError: 'Une erreur est survenue. Veuillez réessayer plus tard.',
   loginRequired: 'Veuillez vous connecter',
-  wrongCredentials: 'Adresse e-mail ou mot de passe incorrect',
+  wrongCredentials: 'Identifiants incorrects',
   invalidToken: 'Votre connexion n’est plus valide. Veuillez vous reconnecter.',
   expiredToken: 'Votre connexion a expiré. Veuillez vous reconnecter.',
-  invalidLink: 'Ce lien n’est pas valide ou a expiré',
+  invalidCode: 'Ce code est incorrect ou a expiré',
   forbidden: 'Vous n’êtes pas autorisé à faire cela',
-  emailNotVerified: 'Veuillez d’abord vérifier votre adresse e-mail'
+  notVerified: 'Veuillez d’abord vérifier votre adresse e-mail ou votre téléphone'
 }
 
 /** Translate your own model names here. They replace {name} above. */

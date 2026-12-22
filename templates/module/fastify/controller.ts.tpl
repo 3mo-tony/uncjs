@@ -1,3 +1,4 @@
+import { get{{moduleSingularPascal}}Schema, list{{modulePascal}}Schema } from '@schema'
 import { {{moduleServiceName}} } from '@services'
 import {
   ActionToTakeIf,
@@ -9,7 +10,7 @@ import {
 } from '@types'
 import { FastifyReply, FastifyRequest } from 'fastify'
 
-import { sendSuccessResponse } from '@utils'
+import { listResponse, sendSuccessResponse, validateBody } from '@utils'
 
 class {{modulePascal}}Controller {
   async create(
@@ -24,12 +25,13 @@ class {{modulePascal}}Controller {
     )
   }
 
-  async getAll(_req: FastifyRequest, reply: FastifyReply) {
-    const items = await {{moduleServiceName}}.findAll({})
-    return sendSuccessResponse(reply, {
-      message: '{{modulePascal}} retrieved successfully',
-      data: items.results
-    })
+  async getAll(req: FastifyRequest, reply: FastifyReply) {
+    const query = validateBody(list{{modulePascal}}Schema, req.query)
+    const items = await {{moduleServiceName}}.list(query)
+    return sendSuccessResponse(
+      reply,
+      listResponse('{{modulePascal}} retrieved successfully', items)
+    )
   }
 
   async getOne(
@@ -37,10 +39,11 @@ class {{modulePascal}}Controller {
     reply: FastifyReply
   ) {
     const { id } = req.params
-    const item = await {{moduleServiceName}}.readOne(
-      {{whereId}},
-      { throwErrorIf: ActionToTakeIf.NotFound }
-    )
+    const { include } = validateBody(get{{moduleSingularPascal}}Schema, req.query)
+    const item = await {{moduleServiceName}}.readOne({{whereId}}, {
+      throwErrorIf: ActionToTakeIf.NotFound,
+      ...{{moduleServiceName}}.withRelations(include)
+    })
 
     return sendSuccessResponse(reply, {
       message: '{{moduleSingularPascal}} retrieved successfully',

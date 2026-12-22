@@ -4,6 +4,6 @@ model {{modulePascal}} {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
-
+{{prismaIndexes}}
   @@map("{{moduleKebab}}")
 }

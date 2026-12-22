@@ -9,6 +9,14 @@ class DatabaseLoader {
   getConnection() {
     return mongoose.connection
   }
+
+  async ping() {
+    await mongoose.connection.db!.admin().ping()
+  }
+
+  async disconnect() {
+    await mongoose.disconnect()
+  }
 }
 
 export const databaseLoader = new DatabaseLoader()

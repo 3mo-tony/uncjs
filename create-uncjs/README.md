@@ -6,7 +6,7 @@ Create a Node.js REST API with [unc.js](https://www.npmjs.com/package/@3mo.tony/
 npm create uncjs@latest my-api
 ```
 
-Choose Express, Fastify or NestJS, TypeScript or JavaScript, Mongoose, Prisma or Sequelize, and JWT, session, Passport or no auth.
+Choose Express, Fastify or NestJS, TypeScript or JavaScript, Mongoose, Prisma or Sequelize, MongoDB, PostgreSQL, MySQL or SQLite, and JWT, session, Passport or no auth, with password, OTP, Google, Apple and two-factor login.
 
 Without prompts, for scripts and AI agents (note the extra `--`):
 
@@ -20,4 +20,5 @@ Then add resources from inside the project:
 
 ```bash
 npx @3mo.tony/unc.js generate module events --fields "name:string,startsAt:date"
+npm run db:migrate
 ```

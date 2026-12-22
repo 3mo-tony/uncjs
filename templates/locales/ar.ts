@@ -6,7 +6,7 @@ export const messages: Record<MessageKey, string> = {
   duplicate: 'هذه القيمة مستخدمة بالفعل: {name}',
   invalid: 'قيمة غير صالحة: {name}',
   invalidInput: 'بعض البيانات المرسلة غير صالحة',
-  invalidReference: 'يشير إلى سجل غير موجود',
+  invalidReference: 'يشير إلى سجل غير موجود، أو توجد سجلات أخرى تعتمد عليه',
   malformedRequest: 'تعذرت قراءة الطلب',
   routeNotFound: 'هذا العنوان غير موجود',
   payloadTooLarge: 'حجم الطلب كبير جدًا',
@@ -15,12 +15,12 @@ export const messages: Record<MessageKey, string> = {
   tooManyRequests: 'محاولات كثيرة جدًا. يرجى المحاولة لاحقًا.',
   internalError: 'حدث خطأ ما. يرجى المحاولة لاحقًا.',
   loginRequired: 'يرجى تسجيل الدخول',
-  wrongCredentials: 'البريد الإلكتروني أو كلمة المرور غير صحيحة',
+  wrongCredentials: 'بيانات الدخول غير صحيحة',
   invalidToken: 'لم يعد تسجيل دخولك صالحًا. يرجى تسجيل الدخول مرة أخرى.',
   expiredToken: 'انتهت صلاحية تسجيل دخولك. يرجى تسجيل الدخول مرة أخرى.',
-  invalidLink: 'هذا الرابط غير صالح أو انتهت صلاحيته',
+  invalidCode: 'هذا الرمز غير صحيح أو انتهت صلاحيته',
   forbidden: 'غير مسموح لك بالقيام بذلك',
-  emailNotVerified: 'يرجى تأكيد بريدك الإلكتروني أولًا'
+  notVerified: 'يرجى تأكيد بريدك الإلكتروني أو رقم هاتفك أولًا'
 }
 
 /** Translate your own model names here. They replace {name} above. */

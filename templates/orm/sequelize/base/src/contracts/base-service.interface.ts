@@ -1,4 +1,4 @@
-import { ActionToTakeIfType, SortOrder } from '@types'
+import { ActionToTakeIfType } from '@types'
 import { IncludeOptions, Order, Transaction } from 'sequelize'
 
 interface CommonFindExtraConfig {

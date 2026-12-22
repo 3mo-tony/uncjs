@@ -1,3 +1,4 @@
+import { get{{moduleSingularPascal}}Schema, list{{modulePascal}}Schema } from '@schema'
 import { {{moduleServiceName}} } from '@services'
 import {
   ActionToTakeIf,
@@ -14,7 +15,7 @@ import {
 } from '@types'
 import { Request, Response } from 'express'
 
-import { sendSuccessResponse } from '@utils'
+import { listResponse, sendSuccessResponse, validateBody } from '@utils'
 
 class {{modulePascal}}Controller {
   async create(
@@ -32,12 +33,13 @@ class {{modulePascal}}Controller {
     )
   }
 
-  async getAll(_req: Request, res: Response<GetAll{{modulePascal}}Response>) {
-    const items = await {{moduleServiceName}}.findAll({})
-    return sendSuccessResponse(res, {
-      message: '{{modulePascal}} retrieved successfully',
-      data: items.results
-    })
+  async getAll(req: Request, res: Response<GetAll{{modulePascal}}Response>) {
+    const query = validateBody(list{{modulePascal}}Schema, req.query)
+    const items = await {{moduleServiceName}}.list(query)
+    return sendSuccessResponse(
+      res,
+      listResponse('{{modulePascal}} retrieved successfully', items)
+    )
   }
 
   async getOne(
@@ -45,10 +47,11 @@ class {{modulePascal}}Controller {
     res: Response<Get{{moduleSingularPascal}}Response>
   ) {
     const { id } = req.params
-    const item = await {{moduleServiceName}}.readOne(
-      {{whereId}},
-      { throwErrorIf: ActionToTakeIf.NotFound }
-    )
+    const { include } = validateBody(get{{moduleSingularPascal}}Schema, req.query)
+    const item = await {{moduleServiceName}}.readOne({{whereId}}, {
+      throwErrorIf: ActionToTakeIf.NotFound,
+      ...{{moduleServiceName}}.withRelations(include)
+    })
 
     return sendSuccessResponse(res, {
       message: '{{moduleSingularPascal}} retrieved successfully',

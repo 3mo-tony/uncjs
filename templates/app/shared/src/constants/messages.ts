@@ -45,9 +45,9 @@ export const AUTH = {
   WRONG_CREDENTIALS: { key: 'wrongCredentials' },
   INVALID_TOKEN: { key: 'invalidToken' },
   EXPIRED_TOKEN: { key: 'expiredToken' },
-  INVALID_LINK: { key: 'invalidLink' },
+  INVALID_CODE: { key: 'invalidCode' },
   FORBIDDEN: { key: 'forbidden' },
-  EMAIL_NOT_VERIFIED: { key: 'emailNotVerified' }
+  NOT_VERIFIED: { key: 'notVerified' }
 } satisfies Record<string, Message>
 
 export const GENERAL_ERROR = {

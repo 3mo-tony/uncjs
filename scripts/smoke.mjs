@@ -1,6 +1,7 @@
 // Scaffolds every framework, language, ORM and auth combination and checks that it works.
 // Pass part of a name to run fewer, for example: node scripts/smoke.mjs nest-ts-prisma
-// Set TEST_POSTGRES_URL and TEST_MONGO_URL to empty scratch databases to also run the APIs.
+// The APIs run when their database is there: SQLite always, the others when TEST_POSTGRES_URL,
+// TEST_MYSQL_URL and TEST_MONGO_URL are set. Use scratch databases, because they are ERASED.
 import { spawn, spawnSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
@@ -8,18 +9,23 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 
+import { createPasskey, totp } from './authenticators.mjs'
+
 const cli = path.resolve('dist/index.js')
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'uncjs-smoke-'))
 const postgresUrl = process.env.TEST_POSTGRES_URL
+const mysqlUrl = process.env.TEST_MYSQL_URL
 const mongoUrl = process.env.TEST_MONGO_URL
 const only = process.argv[2]
+const forcedLogin = process.env.LOGIN
 const win = process.platform === 'win32'
 
-function run(command, args, cwd) {
+function run(command, args, cwd, env = {}) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
     timeout: 180_000,
+    env: { ...process.env, ...env },
     shell: win && command !== process.execPath
   })
   if (result.status !== 0) {
@@ -29,49 +35,42 @@ function run(command, args, cwd) {
   }
 }
 
-// Neither ORM creates tables here: Sequelize has no migrations and Prisma's are interactive.
-const USERS_TABLE = {
-  sequelize: `drop table if exists "Users"; create table "Users" (
-    id serial primary key, email text not null, age float8, active boolean not null,
-    "joinedAt" timestamptz not null, "createdAt" timestamptz, "updatedAt" timestamptz)`,
-  prisma: `drop table if exists users; create table users (
-    id text primary key, email text not null, age float8, active boolean not null,
-    "joinedAt" timestamp not null, "createdAt" timestamp not null default now(),
-    "updatedAt" timestamp not null, "deletedAt" timestamp)`
+function databaseUrl(name, orm, database) {
+  if (database === 'sqlite') return `${orm === 'prisma' ? 'file' : 'sqlite'}:./smoke.db`
+  if (database === 'mongodb') return mongoUrl && `${mongoUrl}/${name}-${Date.now()}`
+  return database === 'mysql' ? mysqlUrl : postgresUrl
 }
-const AUTH_TABLES = `
-  create table auth_users (id text primary key, name text not null,
-    email text not null unique, "passwordHash" text not null,
-    role text not null default 'user', "emailVerifiedAt" timestamp,
-    "createdAt" timestamp not null default now(), "updatedAt" timestamp not null);
-  create table auth_tokens (id text primary key, type text not null,
-    "tokenHash" text not null unique,
-    "userId" text not null references auth_users on delete cascade,
-    "expiresAt" timestamp not null, "createdAt" timestamp not null default now())`
 
-async function runSql(dir, sql) {
-  const { Client } = createRequire(path.join(dir, 'package.json'))('pg')
-  const db = new Client({ connectionString: postgresUrl })
-  await db.connect()
-  try {
-    await db.query(sql)
-  } finally {
+async function eraseDatabase(dir, database, url) {
+  const require = createRequire(path.join(dir, 'package.json'))
+  if (database === 'postgres') {
+    const db = new (require('pg').Client)({ connectionString: url })
+    await db.connect()
+    await db.query('drop schema public cascade; create schema public')
+    await db.end()
+  } else if (database === 'mysql') {
+    const db = await require('mysql2/promise').createConnection(url)
+    const name = new URL(url).pathname.slice(1)
+    await db.query(`drop database \`${name}\``)
+    await db.query(`create database \`${name}\``)
     await db.end()
   }
 }
 
-async function withServer(dir, orm, port, check) {
-  const databaseUrl =
-    orm === 'mongoose' ? `${mongoUrl}/${path.basename(dir)}-${Date.now()}` : postgresUrl
+async function withServer(dir, url, port, check) {
   const server = spawn('npm', ['start'], {
     cwd: dir,
     shell: win,
     detached: !win,
     env: {
       ...process.env,
-      DATABASE_URL: databaseUrl,
+      DATABASE_URL: url,
+      CORS_ORIGINS: 'https://app.example.com',
+      GOOGLE_CLIENT_ID: 'test',
       APP_PORT: String(port),
-      AUTH_REQUESTS_PER_MINUTE: '40'
+      AUTH_REQUESTS_PER_MINUTE: '250',
+      CODES_PER_HOUR: '25',
+      APPLE_CLIENT_ID: 'test'
     }
   })
   let log = ''
@@ -107,6 +106,7 @@ async function withServer(dir, orm, port, check) {
         await new Promise((resolve) => setTimeout(resolve, 250))
       }
     }
+    await checkSystem(`http://127.0.0.1:${port}`)
     await checkErrors(call)
     await check(call, () => log)
   } catch (error) {
@@ -115,6 +115,98 @@ async function withServer(dir, orm, port, check) {
   } finally {
     if (win) spawnSync('taskkill', ['/pid', String(server.pid), '/t', '/f'])
     else if (server.exitCode === null) process.kill(-server.pid)
+  }
+}
+
+async function checkSystem(origin) {
+  const health = await fetch(`${origin}/health`)
+  assert.deepEqual([health.status, await health.json()], [200, { status: 'ok' }])
+  assert.equal(health.headers.get('x-content-type-options'), 'nosniff')
+
+  const docs = await fetch(`${origin}/docs`)
+  assert.match(await docs.text(), /swagger-ui/)
+  const { paths } = await (await fetch(`${origin}/docs/openapi.json`)).json()
+  const { post } = paths['/posts']
+  const { properties } = post.requestBody.content['application/json'].schema
+  assert.deepEqual(properties.status.enum, ['draft', 'live'])
+  assert.equal(properties.startsAt.format, 'date-time')
+  assert.ok(paths['/posts/{id}'].get.parameters.some(({ name }) => name === 'include'))
+
+  const ask = (from, method = 'OPTIONS') =>
+    fetch(`${origin}/api/v1/authors`, {
+      method,
+      headers: { origin: from, 'access-control-request-method': 'POST' }
+    })
+  const allowed = await ask('https://app.example.com')
+  assert.equal(allowed.status, 204)
+  assert.equal(
+    allowed.headers.get('access-control-allow-origin'),
+    'https://app.example.com'
+  )
+  const other = await ask('https://evil.example.com', 'GET')
+  assert.equal(other.headers.get('access-control-allow-origin'), null)
+}
+
+/** Relations, field types, lists, filters and paging. */
+async function checkFields(call, headers = {}, ownerId) {
+  const send = async (status, method, url, body) => {
+    const res = await call(method, url, body, headers)
+    assert.equal(res.status, status, `${method} ${url}: ${JSON.stringify(res.body)}`)
+    return res.body
+  }
+  const idOf = (record) => record.id ?? record._id
+  const author = (await send(201, 'POST', '/authors', { name: 'Ann' })).data
+  await send(409, 'POST', '/authors', { name: 'Ann' })
+  // Two empty optional unique values are fine
+  const post = {
+    title: 'First',
+    body: 'x'.repeat(5000),
+    price: '123456789012.1234',
+    views: 1,
+    live: true,
+    status: 'draft',
+    startsAt: '2030-01-15T10:00:00Z',
+    tags: ['a', 'b,c'],
+    authorId: idOf(author),
+    ...(ownerId && { ownerId })
+  }
+  const first = (await send(201, 'POST', '/posts', post)).data
+  assert.equal(first.price, post.price)
+  assert.deepEqual(first.tags, post.tags)
+  await send(201, 'POST', '/posts', {
+    ...post, title: 'Second', price: 7.5, views: 2, status: 'live', parentId: idOf(first)
+  })
+  await send(201, 'POST', '/posts', { ...post, title: 'Third', live: false, views: 2 })
+
+  const missing = typeof idOf(author) === 'number' ? 987654 : '0'.repeat(24)
+  await send(400, 'POST', '/posts', { ...post, authorId: missing })
+  await send(400, 'PATCH', `/posts/${idOf(first)}`, { authorId: missing })
+  await send(400, 'POST', '/posts', { ...post, status: 'other' })
+  await send(400, 'PATCH', `/posts/${idOf(first)}`, { status: 'other' })
+  await send(400, 'POST', '/posts', { ...post, views: 1.5 })
+  await send(400, 'POST', '/posts', { ...post, price: '1e5' })
+  await send(400, 'POST', '/posts', { ...post, title: 'x'.repeat(256) })
+
+  const titles = async (query) =>
+    (await send(200, 'GET', `/posts?${query}`)).data.map(({ title }) => title)
+  assert.deepEqual(await titles('sort=title'), ['First', 'Second', 'Third'])
+  assert.deepEqual(await titles('sort=-views&status=draft'), ['Third', 'First'])
+  assert.deepEqual(await titles('live=false'), ['Third'])
+  assert.deepEqual(await titles(`parentId=${idOf(first)}`), ['Second'])
+  const page = await send(200, 'GET', '/posts?sort=title&limit=2&page=2')
+  assert.deepEqual(page.data.map(({ title }) => title), ['Third'])
+  assert.deepEqual(page.meta, { page: 2, limit: 2, total: 3, totalPages: 2 })
+  for (const query of ['limit=101', 'page=0', 'sort=body', 'include=secret', 'views=x']) {
+    await send(400, 'GET', `/posts?${query}`)
+  }
+
+  const include = `include=author,parent${ownerId ? ',owner' : ''}`
+  const [second] = (await send(200, 'GET', `/posts?title=Second&${include}`)).data
+  assert.equal(second.author.name, 'Ann')
+  assert.equal(second.parent.title, 'First')
+  if (ownerId) {
+    assert.equal(second.owner.name, 'Ann')
+    assert.ok(!('email' in second.owner), 'other users stay private')
   }
 }
 
@@ -168,8 +260,13 @@ async function checkCrud(call) {
   assert.equal((await call('GET', '/users')).body.data.length, 0)
 }
 
-async function checkAuth(call, getLog, auth) {
+async function checkAuth(call, getLog, auth, config) {
   const session = auth === 'session'
+  const { identifiers, loginMethods, social, twoFactor } = config
+  const has = (name) => identifiers.includes(name)
+  const hasPassword = loginMethods.includes('password')
+  const hasOtp = loginMethods.includes('otp')
+
   // What a client sends back after logging in
   const credentials = (res) =>
     session
@@ -178,84 +275,200 @@ async function checkAuth(call, getLog, auth) {
   const send = async (status, method, url, body, headers) => {
     const res = await call(method, url, body, headers)
     assert.equal(res.status, status, `${method} ${url}: ${JSON.stringify(res.body)}`)
-    assert.ok(!JSON.stringify(res.body ?? '').includes('passwordHash'))
+    assert.doesNotMatch(JSON.stringify(res.body ?? ''), /passwordHash|totpSecret|sessionToken/)
     return res
   }
-  const post = (status, url, body, headers) =>
-    send(status, 'POST', `/auth${url}`, body, headers)
+  const post = (status, url, body, headers) => send(status, 'POST', `/auth${url}`, body, headers)
   const me = (status, headers) => send(status, 'GET', '/auth/me', undefined, headers)
-  const emailedToken = async (page, count) => {
-    const pattern = new RegExp(`${page}\\?token=([\\w-]+)`, 'g')
-    for (let i = 0; i < 40; i++) {
-      const found = [...getLog().matchAll(pattern)]
-      if (found.length >= count) return found.at(-1)[1]
+
+  // Codes are printed in the log. Each call returns the next one for the address.
+  const seen = {}
+  const codesFor = (address) =>
+    [...getLog().matchAll(/ to (\S+?):? (?:\(.*?\): )?(\d{6}) is your/g)]
+      .filter(([, to]) => to === address)
+      .map(([, , code]) => code)
+  const nextCode = async (address) => {
+    const count = (seen[address] ?? 0) + 1
+    for (let i = 0; i < 60; i++) {
+      const codes = codesFor(address)
+      if (codes.length >= count) {
+        seen[address] = count
+        return codes[count - 1]
+      }
       await new Promise((resolve) => setTimeout(resolve, 50))
     }
-    throw new Error(`No ${page} email`)
+    throw new Error(`No code for ${address}`)
   }
-  const login = { email: 'a@b.co', password: 'first password' }
+  const noCode = async (address) => {
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(codesFor(address).length, seen[address] ?? 0, `unexpected code for ${address}`)
+  }
+  const wrongCode = (code) => (code === '000000' ? '111111' : '000000')
+
+  let people = 0
+  /** Everything a person can register with, and how they log in later. */
+  const newPerson = (name) => {
+    const n = ++people
+    const person = {
+      name,
+      ...(has('email') && { email: `p${n}@b.co` }),
+      ...(has('phone') && { phone: `+2010000000${n}` }),
+      ...(has('username') && { username: `person_${n}` }),
+      ...(hasPassword && { password: 'first password' })
+    }
+    return person
+  }
+  const clean = (address) => address.toLowerCase().replace(/[\s()]/g, '')
+  const register = async (person) => {
+    const res = await post(201, '/register', person)
+    for (const kind of ['email', 'phone']) if (person[kind]) await nextCode(clean(person[kind]))
+    return res
+  }
+  const main = has('phone') ? 'phone' : 'email'
+  const verify = async (person, headers, kind = main) => {
+    await post(200, '/send-verification', { channel: kind }, headers)
+    const code = await nextCode(person[kind])
+    await post(400, '/verify', { channel: kind, code: wrongCode(code) }, headers)
+    return post(200, '/verify', { channel: kind, code }, headers)
+  }
+  const codeLogin = async (person, kind = main, status = 200) => {
+    await post(200, '/login/send-code', { identifier: person[kind] })
+    const code = await nextCode(person[kind === 'username' ? main : kind])
+    return post(status, '/login/code', { identifier: person[kind], code })
+  }
+  const passwordLogin = (person, status = 200) =>
+    post(status, '/login', { identifier: person[main], password: person.password })
+  const login = (person) => (hasPassword ? passwordLogin(person) : codeLogin(person))
+  const isLoggedOut = (res) =>
+    session
+      ? me(401, credentials(res))
+      : post(401, '/refresh', { refreshToken: res.body.data.refreshToken })
 
   // Register
-  await post(400, '/register', { ...login, name: 'Ann', password: 'short' })
-  await post(400, '/register', login)
-  const registered = await post(201, '/register', {
+  const ann = newPerson('Ann')
+  const { [main]: _missing, ...incomplete } = ann
+  await post(400, '/register', has('email') && has('phone') ? { name: 'Ann' } : incomplete)
+  if (hasPassword) await post(400, '/register', { ...ann, password: 'short' })
+  const registered = await register({
+    ...ann,
     name: ' Ann ',
-    email: ' A@B.co ',
-    password: login.password,
+    ...(has('email') && { email: ` ${ann.email.toUpperCase()} ` }),
+    ...(has('phone') && { phone: ann.phone.replace('+20', '+20 (').replace('100', '100) ') }),
     role: 'admin',
+    verified: true,
     emailVerifiedAt: '2026-01-01'
   })
   const { id, createdAt, ...user } = registered.body.data.user
   assert.ok(id && createdAt)
+  const { password: _password, ...visible } = ann
   assert.deepEqual(user, {
-    name: 'Ann',
-    email: 'a@b.co',
+    ...visible,
     role: 'user',
-    emailVerified: false
+    verified: false,
+    ...(has('email') && { emailVerified: false }),
+    ...(has('phone') && { phoneVerified: false })
   })
-  await post(409, '/register', { ...login, name: 'Eve' })
-
-  // Log in
-  const wrong = await post(401, '/login', { ...login, password: 'nope' })
-  assert.equal(wrong.body.code, 'wrongCredentials')
-  const unknown = await post(401, '/login', { ...login, email: 'x@b.co' })
-  assert.deepEqual(unknown.body, wrong.body, 'must not reveal which emails exist')
-  const injection = { email: { $ne: null }, password: { $ne: null } }
-  await post(400, '/login', injection)
-  const query = new URLSearchParams(login)
-  await post(400, `/login?${query}`, {})
-  const first = await post(200, '/login', login)
-  if (session) {
-    assert.match(first.cookie, /HttpOnly; SameSite=Lax/)
-    const token = credentials(first).cookie.split('=')[1]
-    assert.ok(!JSON.stringify(first.body).includes(token))
+  await post(409, '/register', { ...newPerson('Eve'), [main]: ann[main] })
+  if (has('username')) {
+    await post(409, '/register', { ...newPerson('Eve'), username: ann.username })
+    await post(400, '/register', { ...newPerson('Eve'), username: 'a@b' })
   }
 
+  // Log in with every identifier and method
+  let first = registered
+  if (hasPassword) {
+    const body = { identifier: ann[main], password: ann.password }
+    const wrong = await post(401, '/login', { ...body, password: 'nope' })
+    assert.equal(wrong.body.code, 'wrongCredentials')
+    const stranger = newPerson('Nobody')
+    const unknown = await post(401, '/login', { ...body, identifier: stranger[main] })
+    assert.deepEqual(unknown.body, wrong.body, 'must not reveal who has an account')
+    await post(400, '/login', { identifier: { $ne: null }, password: { $ne: null } })
+    await post(400, `/login?${new URLSearchParams(body)}`, {})
+    for (const kind of identifiers) {
+      first = await post(200, '/login', { ...body, identifier: ann[kind] })
+    }
+  }
+  if (session) {
+    assert.match(first.cookie, /HttpOnly; SameSite=Lax/)
+    assert.ok(!JSON.stringify(first.body).includes(credentials(first).cookie.split('=')[1]))
+  }
+  for (const provider of ['google', 'apple']) {
+    const isOn = social.includes(provider)
+    await post(isOn ? 401 : 404, `/${provider}`, { idToken: 'x' })
+    if (isOn) await post(400, `/${provider}`, {})
+  }
+  if (!hasOtp) await post(404, '/login/send-code', { identifier: ann[main] })
+  if (!hasPassword) await post(404, '/login', { identifier: ann[main], password: 'x' })
+
   // Generated with --protected
-  await send(401, 'GET', '/notes')
-  const fake = { cookie: 'session=x', authorization: 'Bearer x' }
-  await send(401, 'GET', '/notes', undefined, fake)
-  await send(401, 'POST', '/notes', {})
-  await send(200, 'GET', '/notes', undefined, credentials(first))
+  await checkFields(call, credentials(first), id)
+  await send(401, 'GET', '/posts')
+  await send(401, 'GET', '/posts', undefined, { cookie: 'session=x', authorization: 'Bearer x' })
+  await send(401, 'POST', '/posts', {})
   await send(200, 'GET', '/order-items')
 
   // Profile
   await me(401)
   await send(400, 'PATCH', '/auth/me', { name: '' }, credentials(first))
-  const patch = { name: 'Anna', role: 'admin', email: 'z@b.co' }
-  const updated = await send(200, 'PATCH', '/auth/me', patch, credentials(first))
-  assert.equal(updated.body.data.name, 'Anna')
-  assert.equal(updated.body.data.role, 'user')
-  assert.equal(updated.body.data.email, 'a@b.co')
+  const patch = { name: 'Anna', role: 'admin', email: 'z@b.co', phone: '+201234567890' }
+  const updated = (await send(200, 'PATCH', '/auth/me', patch, credentials(first))).body.data
+  assert.deepEqual([updated.name, updated.role, updated[main]], ['Anna', 'user', ann[main]])
+  if (has('username')) {
+    const bob = newPerson('Bob')
+    await register(bob)
+    await send(409, 'PATCH', '/auth/me', { username: bob.username }, credentials(first))
+    await send(200, 'PATCH', '/auth/me', { username: ann.username }, credentials(first))
+  }
 
-  // Verify the email address
-  const verification = await emailedToken('verify-email', 1)
-  await post(400, '/reset-password', { token: verification, newPassword: 'long enough' })
-  await post(400, '/verify-email', { token: 'x' })
-  await post(200, '/verify-email', { token: verification })
-  await post(400, '/verify-email', { token: verification })
-  assert.equal((await me(200, credentials(first))).body.data.emailVerified, true)
-  await post(200, '/resend-verification', undefined, credentials(first))
+  // Verify the address
+  await post(401, '/verify', { channel: main, code: '123456' })
+  const verified = await verify(ann, credentials(first))
+  assert.equal(verified.body.data.verified, true)
+  await post(200, '/send-verification', { channel: main }, credentials(first))
+  await noCode(ann[main])
+
+  if (hasOtp) {
+    const stranger = newPerson('Nobody')
+    const known = await post(200, '/login/send-code', { identifier: ann[main] })
+    const code = await nextCode(ann[main])
+    const other = await post(200, '/login/send-code', { identifier: stranger[main] })
+    assert.deepEqual(known.body, other.body, 'must not reveal who has an account')
+    await noCode(stranger[main])
+    const attempt = (status, value) =>
+      post(status, '/login/code', { identifier: ann[main], code: value })
+    await attempt(401, wrongCode(code))
+    const both = await Promise.all([1, 2].map(() =>
+      call('POST', '/auth/login/code', { identifier: ann[main], code })
+    ))
+    assert.deepEqual(both.map(({ status }) => status).sort(), [200, 401], 'codes work once')
+    first = both.find(({ status }) => status === 200)
+
+    await post(200, '/login/send-code', { identifier: ann[main] })
+    const guessed = await nextCode(ann[main])
+    for (let i = 0; i < 5; i++) await attempt(401, wrongCode(guessed))
+    await attempt(401, guessed)
+    if (has('username')) await codeLogin(ann, 'username')
+  }
+
+  // An address that someone else registered first
+  const claim = newPerson('Thief')
+  const thief = await register(claim)
+  if (hasOtp) {
+    const owner = await codeLogin(claim)
+    assert.equal(owner.body.data.user.verified, true)
+    await isLoggedOut(thief)
+    if (hasPassword) await passwordLogin(claim, 401)
+  }
+  if (has('email') && has('phone') && hasOtp) {
+    // Ann's phone is verified and her email is not, so the email opens nothing.
+    await post(200, '/login/send-code', { identifier: ann.email })
+    await noCode(ann.email)
+    // Its real owner can take it.
+    await post(201, '/register', { ...newPerson('Owner'), email: ann.email })
+    await nextCode(ann.email)
+    assert.equal((await me(200, credentials(first))).body.data.email, null)
+  }
 
   let current = first
   if (!session) {
@@ -273,34 +486,34 @@ async function checkAuth(call, getLog, auth) {
     current = both.find((res) => res.status === 200)
     await post(401, '/refresh', old)
   }
-  const isLoggedOut = (res) =>
-    session
-      ? me(401, credentials(res))
-      : post(401, '/refresh', { refreshToken: res.body.data.refreshToken })
 
-  // Change the password
-  const change = { currentPassword: login.password, newPassword: 'second password' }
-  await post(401, '/change-password', change)
-  const bad = { ...change, currentPassword: 'nope' }
-  await post(401, '/change-password', bad, credentials(current))
-  const changed = await post(200, '/change-password', change, credentials(current))
-  await post(401, '/login', login)
-  await isLoggedOut(current)
+  if (hasPassword) {
+    // Change the password
+    const change = { currentPassword: ann.password, newPassword: 'second password' }
+    await post(401, '/change-password', change)
+    const bad = { ...change, currentPassword: 'nope' }
+    await post(401, '/change-password', bad, credentials(current))
+    const changed = await post(200, '/change-password', change, credentials(current))
+    await passwordLogin(ann, 401)
+    await isLoggedOut(current)
 
-  // Reset a forgotten password
-  const known = await post(200, '/forgot-password', { email: login.email })
-  const other = await post(200, '/forgot-password', { email: 'x@b.co' })
-  assert.deepEqual(known.body, other.body, 'must not reveal which emails exist')
-  const reset = { token: await emailedToken('reset-password', 1), newPassword: 'third password' }
-  await post(400, '/verify-email', { token: reset.token })
-  await post(200, '/reset-password', reset)
-  await post(400, '/reset-password', reset)
-  await isLoggedOut(changed)
+    // Reset a forgotten password
+    const known = await post(200, '/forgot-password', { identifier: ann[main] })
+    const other = await post(200, '/forgot-password', { identifier: newPerson('No')[main] })
+    assert.deepEqual(known.body, other.body, 'must not reveal who has an account')
+    const code = await nextCode(ann[main])
+    const reset = { identifier: ann[main], code, newPassword: 'third password' }
+    await post(400, '/reset-password', { ...reset, code: wrongCode(code) })
+    if (hasOtp) await post(401, '/login/code', { identifier: ann[main], code })
+    await post(200, '/reset-password', reset)
+    await post(400, '/reset-password', reset)
+    await isLoggedOut(changed)
+    ann.password = reset.newPassword
+  }
 
   // Log out
-  const last = { ...login, password: reset.newPassword }
-  const a = await post(200, '/login', last)
-  const b = await post(200, '/login', last)
+  const a = await login(ann)
+  const b = await login(ann)
   const logoutBody = session ? undefined : { refreshToken: a.body.data.refreshToken }
   const out = await post(204, '/logout', logoutBody, credentials(a))
   if (session) assert.match(out.cookie, /Max-Age=0/)
@@ -308,41 +521,188 @@ async function checkAuth(call, getLog, auth) {
   await post(204, '/logout-all', undefined, credentials(b))
   await isLoggedOut(b)
 
+  if (twoFactor.length) {
+    await checkTwoFactor({ config, ann, login, call, post, send, nextCode, codeLogin, credentials, wrongCode, main })
+  } else await post(404, '/2fa/verify', {})
+
+  if (hasOtp) {
+    const flooded = newPerson('Flo')
+    await register(flooded)
+    for (let i = 0; i < 30; i++) await post(200, '/login/send-code', { identifier: flooded[main] })
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    assert.equal(codesFor(flooded[main]).length, 1 + 25, 'one address gets a limited number of codes')
+  }
+
   // Rate limit, which a forged X-Forwarded-For must not avoid
   for (let i = 0; ; i++) {
-    const headers = { 'x-forwarded-for': `10.0.0.${i}`, 'accept-language': 'ar' }
-    const res = await call('POST', '/auth/verify-email', { token: 'x' }, headers)
+    const headers = { 'x-forwarded-for': `10.0.0.${i % 250}`, 'accept-language': 'ar' }
+    const res = await call('POST', '/auth/register', {}, headers)
     if (res.status === 429) {
       assert.equal(res.body.code, 'tooManyRequests')
       break
     }
-    assert.ok(i < 40, 'no rate limit')
+    assert.ok(i < 300, 'no rate limit')
   }
 }
 
-async function checkApi(dir, orm, auth, port) {
-  if (orm !== 'mongoose') {
-    const timestamps =
-      '"createdAt" timestamptz, "updatedAt" timestamptz, "deletedAt" timestamptz'
-    await runSql(
-      dir,
-      `drop table if exists auth_tokens, auth_users, "Notes", "OrderItems", notes, "order-items" cascade;
-       create table "Notes" (id serial primary key, name text, ${timestamps});
-       create table "OrderItems" (id serial primary key, name text, ${timestamps});
-       create table notes (id text primary key, name text, ${timestamps});
-       create table "order-items" (id text primary key, name text, ${timestamps});`
-    )
-    if (auth === 'none') await runSql(dir, USERS_TABLE[orm])
-    else await runSql(
-      dir,
-      orm === 'prisma'
-        ? AUTH_TABLES
-        : fs.readFileSync(path.join(dir, 'migrations/001-auth.sql'), 'utf8')
-    )
+async function checkTwoFactor(tools) {
+  const { config, ann, login, post, send, nextCode, codeLogin, credentials, wrongCode, main } = tools
+  const { twoFactor, loginMethods } = config
+  const headers = credentials(await login(ann))
+  await send(401, 'GET', '/auth/2fa')
+  assert.deepEqual((await send(200, 'GET', '/auth/2fa', undefined, headers)).body.data, { methods: [] })
+
+  const device = createPasskey()
+  let recoveryCodes
+  const expectRecovery = ({ body }) => {
+    // Only the first method comes with recovery codes.
+    if (recoveryCodes) assert.equal(body.data.recoveryCodes, undefined)
+    else recoveryCodes = body.data.recoveryCodes
+    assert.equal(recoveryCodes.length, 10)
   }
-  return withServer(dir, orm, port, (call, getLog) =>
-    auth === 'none' ? checkCrud(call) : checkAuth(call, getLog, auth)
+  let secret
+  if (twoFactor.includes('passkey')) {
+    const options = async () => (await post(200, '/2fa/passkeys/options', undefined, headers)).body.data
+    const evil = createPasskey('https://evil.example.com')
+    await post(400, '/2fa/passkeys', { passkey: evil.register(await options()) }, headers)
+    const passkey = device.register(await options())
+    expectRecovery(await post(201, '/2fa/passkeys', { passkey }, headers))
+    await post(400, '/2fa/passkeys', { passkey }, headers)
+  }
+  if (twoFactor.includes('totp')) {
+    const setup = (await post(200, '/2fa/totp', undefined, headers)).body.data
+    secret = setup.secret
+    assert.match(setup.url, new RegExp(`^otpauth://totp/.*secret=${secret}&issuer=`))
+    const code = totp(secret)
+    await post(400, '/2fa/totp/confirm', { code: wrongCode(code) }, headers)
+    // Not on until it is confirmed
+    const { methods } = (await send(200, 'GET', '/auth/2fa', undefined, headers)).body.data
+    assert.ok(!methods.includes('totp'))
+    // The previous step, so that the current one can still be used below
+    expectRecovery(await post(200, '/2fa/totp/confirm', { code: totp(secret, -1) }, headers))
+    await post(409, '/2fa/totp', undefined, headers)
+  }
+  if (twoFactor.includes('otp')) expectRecovery(await post(200, '/2fa/otp', undefined, headers))
+
+  /** The code went to the same place as the first factor, so it proves nothing new. */
+  const sameChannel = !loginMethods.includes('password')
+  const methods = ['passkey', 'totp', 'otp'].filter(
+    (name) => twoFactor.includes(name) && !(name === 'otp' && sameChannel)
   )
+  const start = async () => {
+    const { data } = (await login(ann)).body
+    assert.deepEqual(Object.keys(data), ['twoFactor'], 'no login before the second factor')
+    assert.deepEqual(data.twoFactor.methods, methods)
+    return data.twoFactor.token
+  }
+  if (!methods.length) {
+    assert.ok((await login(ann)).body.data.user)
+    return
+  }
+  const works = async (res) => {
+    assert.ok(res.body.data.user)
+    await send(200, 'GET', '/auth/me', undefined, credentials(res))
+  }
+
+  let token = await start()
+  await post(401, '/2fa/verify', { token: 'none.x', method: 'recovery', code: 'x' })
+  await post(400, '/2fa/verify', { token, method: 'magic', code: '123456' })
+  await post(401, '/2fa/verify', { token, method: 'recovery', code: 'aaaaaa-aaaaaa' })
+
+  if (twoFactor.includes('totp')) {
+    const code = totp(secret)
+    await post(401, '/2fa/verify', { token, method: 'totp', code: wrongCode(code) })
+    await works(await post(200, '/2fa/verify', { token, method: 'totp', code }))
+    token = await start()
+    await post(401, '/2fa/verify', { token, method: 'totp', code })
+  }
+  if (methods.includes('otp')) {
+    await post(200, '/2fa/verify/send-code', { token })
+    const code = await nextCode(ann[main])
+    await post(401, '/2fa/verify', { token, method: 'otp', code: wrongCode(code) })
+    await works(await post(200, '/2fa/verify', { token, method: 'otp', code }))
+    await post(401, '/2fa/verify', { token, method: 'otp', code })
+    token = await start()
+  } else if (twoFactor.includes('otp')) {
+    // Asking for it anyway must not send a code either.
+    await post(200, '/2fa/verify/send-code', { token })
+    await post(401, '/2fa/verify', { token, method: 'otp', code: '123456' })
+  }
+  if (twoFactor.includes('passkey')) {
+    const options = async () => (await post(200, '/2fa/verify/passkey-options', { token })).body.data
+    const verify = (status, passkey) => post(status, '/2fa/verify', { token, method: 'passkey', passkey })
+    await verify(401, device.login(await options(), 1)) // no fingerprint
+    await verify(401, createPasskey().login(await options()))
+    await verify(401, device.login({ challenge: 'AAAA' }))
+    const passkey = device.login(await options())
+    await works(await verify(200, passkey))
+    token = await start()
+    await verify(401, passkey)
+  }
+
+  // Recovery codes work once
+  const [code, spare] = recoveryCodes
+  await works(await post(200, '/2fa/verify', { token, method: 'recovery', code: code.toUpperCase() }))
+  token = await start()
+  await post(401, '/2fa/verify', { token, method: 'recovery', code })
+  const renewed = await post(200, '/2fa/recovery-codes', { token, method: 'recovery', code: spare })
+  token = await start()
+  await post(401, '/2fa/verify', { token, method: 'recovery', code: recoveryCodes[2] })
+
+  // Turn it off
+  const [last] = renewed.body.data.recoveryCodes
+  await works(await post(200, '/2fa/disable', { token, method: 'recovery', code: last }))
+  const again = await login(ann)
+  assert.ok(again.body.data.user)
+
+  // Guessing stops, even with new logins
+  if (twoFactor.includes('totp')) {
+    const setup = await post(200, '/2fa/totp', undefined, credentials(again))
+    const body = { code: totp(setup.body.data.secret) }
+    await post(200, '/2fa/totp/confirm', body, credentials(again))
+    for (let i = 0; ; i++) {
+      token = (await login(ann)).body.data.twoFactor.token
+      const res = await tools.call('POST', '/auth/2fa/verify', { token, method: 'totp', code: '000000' })
+      if (res.status === 429) break
+      assert.ok(i < 11, 'no limit for guesses')
+    }
+  }
+}
+
+/** Adds every login option to the project, next to what its owner changed. */
+async function checkAdd(dir, { language, orm, database }, unc) {
+  const envFile = path.join(dir, `src/config/env.${language}`)
+  const own = "  MY_KEY: process.env.MY_KEY || '',\n"
+  fs.writeFileSync(envFile, fs.readFileSync(envFile, 'utf8').replace('  APP_PORT:', `${own}  APP_PORT:`))
+  unc(['add', '--identifiers', 'email,phone,username', '--login', 'password,otp',
+    '--social', 'google,apple', '--2fa', 'otp,totp,passkey', '--locales', 'fr', '--force'])
+  assert.ok(fs.readFileSync(envFile, 'utf8').includes(own))
+  assert.ok(fs.existsSync(path.join(dir, `src/auth/passkeys.${language}`)))
+  if (language === 'ts') run('npm', ['run', 'build'], dir)
+  run('npm', ['run', 'lint'], dir)
+
+  const url = databaseUrl(path.basename(dir), orm, database)
+  if (!url) return
+  if (orm !== 'mongoose') run('npm', ['run', 'db:migrate'], dir)
+  run('npm', ['test'], dir, { TEST_DATABASE_URL: url })
+}
+
+async function checkApi(dir, { orm, database, auth, login }, port) {
+  const url = databaseUrl(path.basename(dir), orm, database)
+  if (!url) return
+  await eraseDatabase(dir, database, url)
+  // Through .env, as in a real project
+  const envFile = path.join(dir, '.env')
+  const settings = fs.readFileSync(envFile, 'utf8')
+  fs.writeFileSync(envFile, settings.replace(/^DATABASE_URL=.*$/m, () => `DATABASE_URL=${url}`))
+  if (orm !== 'mongoose') run('npm', ['run', 'db:migrate'], dir)
+  await withServer(dir, url, port, async (call, getLog) => {
+    if (auth !== 'none') return checkAuth(call, getLog, auth, login)
+    await checkCrud(call)
+    await checkFields(call)
+  })
+  // The tests that come with the modules
+  run('npm', ['test'], dir, { TEST_DATABASE_URL: url })
 }
 
 let failed = 0
@@ -352,22 +712,58 @@ const AUTHS = {
   fastify: ['none', 'jwt', 'session'],
   nest: ['none', 'jwt', 'session', 'passport']
 }
+const DATABASES = {
+  mongoose: ['mongodb'],
+  prisma: ['postgres', 'mysql', 'sqlite'],
+  sequelize: ['postgres', 'mysql', 'sqlite']
+}
 const combinations = Object.keys(AUTHS).flatMap((framework) =>
   (framework === 'nest' ? ['ts'] : ['ts', 'js']).flatMap((language) =>
-    ['mongoose', 'prisma', 'sequelize'].flatMap((orm) =>
-      AUTHS[framework].map((auth) => [framework, language, orm, auth])
+    Object.keys(DATABASES).flatMap((orm) =>
+      AUTHS[framework].flatMap((auth) =>
+        DATABASES[orm]
+          // Only the queries differ, so the other databases run once per language.
+          .filter((_, index) => !index || (framework === 'express' && auth === 'jwt'))
+          .map((database) => ({ framework, language, orm, auth, database }))
+      )
     )
   )
 )
 
-for (const [framework, language, orm, auth] of combinations) {
-  const name = `${framework}-${language}-${orm}-${auth}`
+// Every option meets every framework, ORM and kind of auth somewhere in the list.
+const LOGINS = [
+  { identifiers: ['email'], loginMethods: ['password'], social: [], twoFactor: [] },
+  {
+    identifiers: ['email', 'phone', 'username'],
+    loginMethods: ['password', 'otp'],
+    social: ['google', 'apple'],
+    twoFactor: ['otp', 'totp', 'passkey']
+  },
+  { identifiers: ['phone'], loginMethods: ['otp'], social: [], twoFactor: ['totp'] },
+  { identifiers: ['email', 'username'], loginMethods: ['password'], social: ['google'], twoFactor: ['otp'] },
+  { identifiers: ['email'], loginMethods: ['otp'], social: ['apple'], twoFactor: ['otp', 'passkey'] },
+  { identifiers: ['email', 'phone'], loginMethods: ['otp'], social: [], twoFactor: ['passkey'] },
+  { identifiers: ['phone', 'username'], loginMethods: ['password', 'otp'], social: [], twoFactor: ['otp', 'totp'] }
+]
+combinations
+  .filter(({ auth }) => auth !== 'none')
+  .forEach((combination, index) => {
+    combination.login = LOGINS[forcedLogin ?? index % LOGINS.length]
+  })
+
+for (const combination of combinations) {
+  const { framework, language, orm, auth, database, login } = combination
+  const name = `${framework}-${language}-${orm}-${auth}-${database}`
   if (only && !name.includes(only)) continue
   const dir = path.join(root, name)
   const unc = (args, cwd = dir) => run(process.execPath, [cli, ...args], cwd)
   try {
     unc(
-      ['init', name, '-y', '-w', framework, '-l', language, '-o', orm, '-a', auth,
+      ['init', name, '-y', '-w', framework, '-l', language, '-o', orm, '-a', auth, '-d', database,
+        ...(login
+          ? ['--identifiers', login.identifiers.join(), '--login', login.loginMethods.join(),
+              '--social', login.social.join() || 'none', '--2fa', login.twoFactor.join() || 'none']
+          : []),
         '--locales', 'ar'],
       root
     )
@@ -375,8 +771,20 @@ for (const [framework, language, orm, auth] of combinations) {
     if (auth === 'none') {
       const fields = 'email:string,age:number:optional,active:boolean,joinedAt:date'
       unc(['g', 'module', 'users', '-f', fields])
-    } else {
-      unc(['g', 'module', 'notes', '-f', 'name:string', '--protected'])
+    }
+    unc(['g', 'module', 'authors', '-f', 'name:string:unique,bio:text:optional'])
+    const fields =
+      'title:string,body:text,price:decimal,rating:number:optional,views:int,live:boolean,' +
+      'status:enum:draft/live,startsAt:date,code:string:unique:optional,tags:string[],' +
+      'scores:int[]:optional,authorId:ref:authors,parentId:ref:posts:optional'
+    unc(
+      auth === 'none'
+        ? ['g', 'module', 'posts', '-f', fields]
+        : ['g', 'module', 'posts', '-f', `${fields},ownerId:ref:users`, '--protected']
+    )
+    if (orm === 'prisma') {
+      const migrations = fs.readdirSync(path.join(dir, 'prisma/migrations'))
+      assert.ok(migrations.some((folder) => folder.endsWith('_create_posts')))
     }
     if (language === 'ts') run('npm', ['run', 'build'], dir)
     run('npm', ['run', 'format'], dir)
@@ -384,15 +792,14 @@ for (const [framework, language, orm, auth] of combinations) {
     // A second pass checks that generating still works on formatted files.
     unc(['g', 'module', 'tags'])
     if (language === 'ts') run('npm', ['run', 'build'], dir)
-    if (orm === 'mongoose' ? mongoUrl : postgresUrl) {
-      await checkApi(dir, orm, auth, port++)
-    }
+    await checkApi(dir, combination, port++)
+    if (auth !== 'none') await checkAdd(dir, combination, unc)
     console.log(`ok   ${name}`)
   } catch (error) {
     failed++
     console.error(`FAIL ${name}\n${error.stack}`)
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
   }
 }
 fs.rmSync(root, { recursive: true, force: true })
