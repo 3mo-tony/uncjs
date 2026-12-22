@@ -1,0 +1,45 @@
+{
+  "name": "create-uncjs",
+  "version": "1.1.0",
+  "description": "Create an Express, Fastify or NestJS REST API with Mongoose, Prisma or Sequelize and optional JWT, session or Passport auth",
+  "license": "MIT",
+  "bin": {
+    "create-uncjs": "index.js"
+  },
+  "files": [
+    "index.js"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/3mo-tony/uncjs.git",
+    "directory": "create-uncjs"
+  },
+  "bugs": {
+    "url": "https://github.com/3mo-tony/uncjs/issues"
+  },
+  "homepage": "https://uncjs.vercel.app",
+  "dependencies": {
+    "@3mo.tony/unc.js": "^1.1.0"
+  },
+  "keywords": [
+    "create",
+    "uncjs",
+    "express",
+    "fastify",
+    "nestjs",
+    "rest-api",
+    "backend",
+    "starter",
+    "boilerplate",
+    "scaffold",
+    "typescript",
+    "prisma",
+    "mongoose",
+    "sequelize",
+    "jwt",
+    "authentication"
+  ]
+}

@@ -1,26 +1,38 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { spawnSync } from 'node:child_process'
 
 import prompts from 'prompts'
 
 import {
+  Auth,
   Framework,
   Language,
+  Locale,
   Orm,
   ProjectConfig
 } from '../types'
+import { authDependencies, writeAuthFiles, writeEnvFiles } from '../utils/auth'
 import { copyDirectory } from '../utils/files'
-import { writeOrmArtifacts } from '../utils/orm-artifacts'
+import { writeOrmArtifacts, writeOrmProjectFiles } from '../utils/orm-artifacts'
+import { normalizeLocales, writeLocales } from '../utils/locales'
+import { runPrismaGenerate } from '../utils/prisma'
 import {
-  extForLanguage,
+  normalizeAuth,
+  normalizeFramework,
   normalizeLanguage,
   normalizeOrm,
   writeProjectConfig
 } from '../utils/project-config'
-import { getTemplatesRoot, writeFromTemplate } from '../utils/template'
+import { getTemplatesRoot } from '../utils/template'
+import { convertProjectToJs } from '../utils/to-js'
 
 interface InitOptions {
+  yes?: boolean
+  framework?: string
+  auth?: string
+  locales?: string
   language?: string
   orm?: string
   eslint?: boolean
@@ -38,20 +50,23 @@ const ORM_DEPENDENCIES: Record<
   }
 > = {
   mongoose: {
-    dependencies: { mongoose: '^8.18.0' },
+    dependencies: { mongoose: '^9.13.6' },
     devDependencies: {}
   },
   sequelize: {
     dependencies: {
-      pg: '^8.16.3',
+      pg: '^8.23.1',
       'pg-hstore': '^2.3.4',
       sequelize: '^6.37.8'
     },
-    devDependencies: { '@types/pg': '^8.15.5' }
+    devDependencies: { '@types/pg': '^8.23.1' }
   },
   prisma: {
-    dependencies: { '@prisma/client': '^6.5.0' },
-    devDependencies: { prisma: '^6.5.0' },
+    dependencies: { 
+      '@prisma/adapter-pg': '^7.10.1',
+      '@prisma/client': '^7.10.1'
+     },
+    devDependencies: { prisma: '^7.10.1' },
     scripts: {
       'prisma:generate': 'prisma generate',
       'prisma:migrate': 'prisma migrate dev'
@@ -59,59 +74,32 @@ const ORM_DEPENDENCIES: Record<
   }
 }
 
-const NEST_ORM_DEPENDENCIES: Record<
-  Orm,
-  { dependencies: Record<string, string>; devDependencies: Record<string, string> }
-> = {
-  mongoose: {
-    dependencies: {
-      '@nestjs/mongoose': '^11.0.0',
-      mongoose: '^8.18.0'
-    },
-    devDependencies: {}
-  },
-  sequelize: {
-    dependencies: {
-      '@nestjs/sequelize': '^11.0.0',
-      sequelize: '^6.37.8',
-      pg: '^8.16.3',
-      'pg-hstore': '^2.3.4'
-    },
-    devDependencies: { '@types/pg': '^8.15.5' }
-  },
-  prisma: {
-    dependencies: { '@prisma/client': '^6.5.0' },
-    devDependencies: { prisma: '^6.5.0' }
-  }
-}
-
 const ESLINT_DEPS_TS: Record<string, string> = {
-  '@eslint/eslintrc': '^3.3.1',
-  '@eslint/js': '^9.0.0',
-  '@typescript-eslint/eslint-plugin': '^8.32.1',
-  '@typescript-eslint/parser': '^8.32.1',
-  eslint: '^9.33.0',
-  'eslint-config-prettier': '^10.1.5',
-  'eslint-plugin-prettier': '^5.4.0',
-  globals: '^16.0.0'
+  '@eslint/js': '^10.0.1',
+  '@typescript-eslint/eslint-plugin': '^8.77.0',
+  '@typescript-eslint/parser': '^8.77.0',
+  eslint: '^10.17.0',
+  'eslint-config-prettier': '^10.2.0',
+  'eslint-plugin-prettier': '^5.5.7',
+  globals: '^17.15.1'
 }
 
 const ESLINT_DEPS_JS: Record<string, string> = {
-  '@eslint/js': '^9.0.0',
-  eslint: '^9.33.0',
-  'eslint-config-prettier': '^10.1.5',
-  'eslint-plugin-prettier': '^5.4.0',
-  globals: '^16.0.0'
+  '@eslint/js': '^10.0.1',
+  eslint: '^10.17.0',
+  'eslint-config-prettier': '^10.2.0',
+  'eslint-plugin-prettier': '^5.5.7',
+  globals: '^17.15.1'
 }
 
 const PRETTIER_DEPS: Record<string, string> = {
-  '@ianvs/prettier-plugin-sort-imports': '^4.4.1',
-  prettier: '^3.8.1'
+  '@ianvs/prettier-plugin-sort-imports': '^4.7.1',
+  prettier: '^3.10.3'
 }
 
 const HUSKY_DEPS: Record<string, string> = {
   husky: '^9.1.7',
-  'lint-staged': '^15.5.0'
+  'lint-staged': '^17.7.1'
 }
 
 function readPackageJson(packageJsonPath: string) {
@@ -129,23 +117,66 @@ function mergeDeps(
   return { ...(target ?? {}), ...extra }
 }
 
+function isInteractive(options: InitOptions): boolean {
+  return Boolean(process.stdin.isTTY) && !options.yes
+}
+
 async function resolveInitChoices(options: InitOptions): Promise<{
   language: Language
   framework: Framework
   orm: Orm
+  auth: Auth
+  locales: Locale[]
   eslint: boolean
   prettier: boolean
   husky: boolean
 }> {
-  let language = options.language
-    ? normalizeLanguage(options.language)
+  const framework = options.framework
+    ? normalizeFramework(options.framework)
     : undefined
-  let orm = options.orm ? normalizeOrm(options.orm) : undefined
+  const language = options.language
+    ? normalizeLanguage(options.language)
+    : framework === 'nest'
+      ? 'ts'
+      : undefined
+  const orm = options.orm ? normalizeOrm(options.orm) : undefined
+  const auth = options.auth ? normalizeAuth(options.auth) : undefined
+  const locales =
+    options.locales === undefined ? undefined : normalizeLocales(options.locales)
 
-  const answers = await prompts(
+  if (framework === 'nest' && language === 'js') {
+    throw new Error('NestJS projects are TypeScript only. Use --language ts.')
+  }
+
+  if (framework === 'fastify' && auth === 'passport') {
+    throw new Error('Passport is not available for Fastify. Use --auth jwt or session.')
+  }
+
+  // Agents and CI have no terminal to answer prompts, so fall back to the defaults below.
+  const answers: prompts.Answers<string> = !isInteractive(options) ? {} : await prompts(
     [
       {
-        type: language ? null : 'select',
+        type: framework ? null : 'select',
+        name: 'framework',
+        message: 'Which framework do you want to use?',
+        choices: [
+          { title: 'Express', value: 'express' },
+          {
+            title: 'Fastify',
+            value: 'fastify',
+            disabled: auth === 'passport'
+          },
+          {
+            title: 'NestJS (TypeScript)',
+            value: 'nest',
+            disabled: language === 'js'
+          }
+        ],
+        initial: 0
+      },
+      {
+        type: (_previous, values) =>
+          language || values.framework === 'nest' ? null : 'select',
         name: 'language',
         message: 'Which language do you want to use?',
         choices: [
@@ -164,6 +195,34 @@ async function resolveInitChoices(options: InitOptions): Promise<{
           { title: 'Sequelize (PostgreSQL)', value: 'sequelize' }
         ],
         initial: 0
+      },
+      {
+        type: auth ? null : 'select',
+        name: 'auth',
+        message: 'Which authentication do you want to use?',
+        choices: (_previous: unknown, values: prompts.Answers<string>) => [
+          { title: 'No auth', value: 'none' },
+          { title: 'JWT (access and refresh tokens)', value: 'jwt' },
+          { title: 'Session (cookie)', value: 'session' },
+          {
+            title: 'Passport (Express and NestJS)',
+            value: 'passport',
+            disabled: (framework ?? values.framework) === 'fastify'
+          }
+        ],
+        initial: 0
+      },
+      {
+        type: locales ? null : 'multiselect',
+        name: 'locales',
+        message: 'Error messages are in English. Add more languages?',
+        choices: [
+          { title: 'Spanish', value: 'es' },
+          { title: 'French', value: 'fr' },
+          { title: 'Arabic', value: 'ar' }
+        ],
+        instructions: false,
+        hint: 'Space to select, Enter to continue'
       },
       {
         type: options.eslint === undefined ? 'confirm' : null,
@@ -192,9 +251,11 @@ async function resolveInitChoices(options: InitOptions): Promise<{
   )
 
   return {
-    language: language ?? normalizeLanguage(answers.language ?? 'ts'),
-    framework: 'express',
-    orm: orm ?? normalizeOrm(answers.orm ?? 'mongoose'),
+    language: language ?? answers.language ?? 'ts',
+    framework: framework ?? answers.framework ?? 'express',
+    orm: orm ?? answers.orm ?? 'mongoose',
+    auth: auth ?? answers.auth ?? 'none',
+    locales: locales ?? normalizeLocales(answers.locales ?? []),
     eslint: options.eslint ?? answers.eslint ?? true,
     prettier: options.prettier ?? answers.prettier ?? true,
     husky: options.husky ?? answers.husky ?? false
@@ -217,25 +278,17 @@ function applyTooling(
   packageJson.scripts = packageJson.scripts ?? {}
 
   if (eslint) {
-    const eslintDir = path.join(templatesRoot, 'tooling', 'eslint', language)
-    if (fs.existsSync(path.join(eslintDir, 'eslint.config.js'))) {
-      fs.copyFileSync(
-        path.join(eslintDir, 'eslint.config.js'),
-        path.join(targetDir, 'eslint.config.js')
-      )
-    }
-    if (fs.existsSync(path.join(eslintDir, '.eslintignore'))) {
-      fs.copyFileSync(
-        path.join(eslintDir, '.eslintignore'),
-        path.join(targetDir, '.eslintignore')
-      )
-    }
+    // The config is CommonJS, so ES module (JavaScript) projects need .cjs
+    fs.copyFileSync(
+      path.join(templatesRoot, 'tooling', 'eslint', language, 'eslint.config.js'),
+      path.join(targetDir, `eslint.config.${language === 'js' ? 'cjs' : 'js'}`)
+    )
     packageJson.devDependencies = mergeDeps(
       packageJson.devDependencies,
       language === 'ts' ? ESLINT_DEPS_TS : ESLINT_DEPS_JS
     )
-    packageJson.scripts.lint = `eslint . --ext .${ext}`
-    packageJson.scripts['lint:fix'] = `eslint . --ext .${ext} --fix`
+    packageJson.scripts.lint = `eslint .`
+    packageJson.scripts['lint:fix'] = `eslint . --fix`
   }
 
   if (prettier) {
@@ -293,10 +346,11 @@ function applyTooling(
   writePackageJson(packageJsonPath, packageJson)
 }
 
-function applyOrmPackageDeps(
+function applyFeatureDeps(
   targetDir: string,
   framework: Framework,
   orm: Orm,
+  auth: Auth,
   language: Language,
   projectName: string
 ) {
@@ -304,20 +358,22 @@ function applyOrmPackageDeps(
   const packageJson = readPackageJson(packageJsonPath)
   packageJson.name = projectName
 
-  const ormDeps =
-    framework === 'nest' ? NEST_ORM_DEPENDENCIES[orm] : ORM_DEPENDENCIES[orm]
+  const ormDeps = ORM_DEPENDENCIES[orm]
+  const authDeps = authDependencies(auth, framework)
 
   packageJson.dependencies = mergeDeps(
     packageJson.dependencies,
-    ormDeps.dependencies
+    { ...ormDeps.dependencies, ...authDeps.dependencies }
   )
   packageJson.devDependencies = mergeDeps(
     packageJson.devDependencies,
-    ormDeps.devDependencies
+    { ...ormDeps.devDependencies, ...authDeps.devDependencies }
   )
 
-  if (language === 'js' && orm === 'sequelize') {
-    delete packageJson.devDependencies['@types/pg']
+  if (language === 'js') {
+    for (const name of Object.keys(packageJson.devDependencies)) {
+      if (name.startsWith('@types/')) delete packageJson.devDependencies[name]
+    }
   }
 
   if (ORM_DEPENDENCIES[orm].scripts) {
@@ -328,77 +384,6 @@ function applyOrmPackageDeps(
   }
 
   writePackageJson(packageJsonPath, packageJson)
-}
-
-function writeOrmLoader(
-  targetDir: string,
-  orm: Orm,
-  language: Language
-) {
-  const ext = extForLanguage(language)
-  const loaderTpl = path.join(
-    getTemplatesRoot(),
-    'loaders',
-    `${orm}.loader.${ext}.tpl`
-  )
-  const fallbackTpl = path.join(
-    getTemplatesRoot(),
-    'loaders',
-    `${orm}.loader.ts.tpl`
-  )
-  const templatePath = fs.existsSync(loaderTpl) ? loaderTpl : fallbackTpl
-  writeFromTemplate(
-    templatePath,
-    path.join(targetDir, `src/loaders/database.loader.${ext}`),
-    {}
-  )
-}
-
-function writePrismaExtras(targetDir: string, framework: Framework, language: Language) {
-  writeFromTemplate(
-    path.join(getTemplatesRoot(), 'prisma', 'schema.prisma.tpl'),
-    path.join(targetDir, 'prisma/schema.prisma'),
-    {}
-  )
-
-  const envExample = path.join(targetDir, '.env.example')
-  if (!fs.existsSync(envExample)) {
-    fs.writeFileSync(
-      envExample,
-      'DATABASE_URL="postgresql://user:password@localhost:5432/app?schema=public"\n',
-      'utf8'
-    )
-  }
-
-  if (framework === 'nest') {
-    const ext = extForLanguage(language)
-    const prismaServiceTpl = path.join(
-      getTemplatesRoot(),
-      'nest',
-      'prisma',
-      `prisma.service.${ext}.tpl`
-    )
-    const prismaModuleTpl = path.join(
-      getTemplatesRoot(),
-      'nest',
-      'prisma',
-      `prisma.module.${ext}.tpl`
-    )
-    if (fs.existsSync(prismaServiceTpl)) {
-      writeFromTemplate(
-        prismaServiceTpl,
-        path.join(targetDir, `src/prisma/prisma.service.${ext}`),
-        {}
-      )
-    }
-    if (fs.existsSync(prismaModuleTpl)) {
-      writeFromTemplate(
-        prismaModuleTpl,
-        path.join(targetDir, `src/prisma/prisma.module.${ext}`),
-        {}
-      )
-    }
-  }
 }
 
 function installDependencies(targetDir: string, orm: Orm): boolean {
@@ -418,17 +403,7 @@ function installDependencies(targetDir: string, orm: Orm): boolean {
   }
 
   if (orm === 'prisma') {
-    console.log('\nRunning prisma generate...')
-    const prismaResult = spawnSync(npm, ['exec', 'prisma', 'generate'], {
-      cwd: targetDir,
-      stdio: 'inherit',
-      shell: process.platform === 'win32'
-    })
-    if (prismaResult.status !== 0) {
-      console.warn(
-        '\nWarning: prisma generate failed. Run `npx prisma generate` manually.'
-      )
-    }
+    runPrismaGenerate(targetDir)
   }
 
   return true
@@ -443,6 +418,14 @@ export async function initCommand(name: string, options: InitOptions) {
     fs.readdirSync(targetDir).length > 0 &&
     !options.force
   ) {
+    if (!isInteractive(options)) {
+      console.error(
+        `Directory "${targetDir}" is not empty. Use --force to initialize anyway.`
+      )
+      process.exitCode = 1
+      return
+    }
+
     const answer = await prompts({
       type: 'confirm',
       name: 'continue',
@@ -456,36 +439,39 @@ export async function initCommand(name: string, options: InitOptions) {
     }
   }
 
-  const appTemplateDir = path.join(
-    getTemplatesRoot(),
-    'app',
-    choices.framework,
-    choices.language
-  )
-
-  if (!fs.existsSync(appTemplateDir)) {
-    throw new Error(
-      `Missing app template for ${choices.framework}/${choices.language} at ${appTemplateDir}`
+  // Built in a temp folder so converting to JavaScript never touches the user's own files.
+  const stagingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'uncjs-'))
+  try {
+    const appTemplates = path.join(getTemplatesRoot(), 'app')
+    copyDirectory(path.join(appTemplates, 'shared'), stagingDir)
+    copyDirectory(path.join(appTemplates, choices.framework), stagingDir)
+    // npm strips .gitignore from published packages, so the template ships without the dot.
+    fs.renameSync(
+      path.join(stagingDir, 'gitignore'),
+      path.join(stagingDir, '.gitignore')
     )
-  }
-
-  copyDirectory(appTemplateDir, targetDir)
-
-  if (choices.language === 'js' && choices.framework === 'express') {
-    const indexPath = path.join(targetDir, 'src/index.js')
-    if (fs.existsSync(indexPath)) {
-      let indexContent = fs.readFileSync(indexPath, 'utf8')
-      if (!indexContent.includes('module-alias')) {
-        indexContent = `require('module-alias/register')\n${indexContent}`
-        fs.writeFileSync(indexPath, indexContent, 'utf8')
-      }
+    writeOrmProjectFiles(stagingDir, choices.orm)
+    writeOrmArtifacts(stagingDir, choices.orm, 'ts')
+    writeAuthFiles(
+      stagingDir,
+      choices.auth,
+      choices.framework,
+      choices.orm
+    )
+    writeLocales(stagingDir, choices.locales, 'ts')
+    if (choices.language === 'js') {
+      convertProjectToJs(stagingDir)
     }
+    copyDirectory(stagingDir, targetDir)
+  } finally {
+    fs.rmSync(stagingDir, { recursive: true, force: true })
   }
 
-  applyOrmPackageDeps(
+  applyFeatureDeps(
     targetDir,
     choices.framework,
     choices.orm,
+    choices.auth,
     choices.language,
     path.basename(targetDir)
   )
@@ -496,17 +482,13 @@ export async function initCommand(name: string, options: InitOptions) {
     choices.prettier,
     choices.husky
   )
-  writeOrmLoader(targetDir, choices.orm, choices.language)
-  writeOrmArtifacts(targetDir, choices.orm, choices.language)
-
-  if (choices.orm === 'prisma') {
-    writePrismaExtras(targetDir, choices.framework, choices.language)
-  }
-
+  writeEnvFiles(targetDir, choices.orm, choices.auth)
   const config: Omit<ProjectConfig, 'version'> = {
     language: choices.language,
     framework: choices.framework,
     orm: choices.orm,
+    auth: choices.auth,
+    locales: choices.locales,
     eslint: choices.eslint,
     prettier: choices.prettier,
     husky: choices.husky
@@ -521,11 +503,18 @@ export async function initCommand(name: string, options: InitOptions) {
   )
   console.log('\nNext steps:')
   console.log(`  cd ${cdName}`)
+  console.log('  Set DATABASE_URL in .env')
   if (!installed) {
     console.log('  npm install')
     if (choices.orm === 'prisma') {
       console.log('  npx prisma generate')
     }
+  }
+  if (choices.auth !== 'none' && choices.orm === 'prisma') {
+    console.log('  npx prisma migrate dev')
+  }
+  if (choices.auth !== 'none' && choices.orm === 'sequelize') {
+    console.log('  Create the auth tables with migrations/001-auth.sql')
   }
   console.log('  unc generate module events --fields name:string')
   console.log('  npm run dev')

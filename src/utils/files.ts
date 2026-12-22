@@ -32,27 +32,6 @@ export function appendLineIfMissing(filePath: string, line: string): void {
   fs.writeFileSync(filePath, `${content}${suffix}${line}\n`, 'utf8')
 }
 
-export function insertBefore(
-  filePath: string,
-  marker: string,
-  insertion: string
-): void {
-  const content = fs.readFileSync(filePath, 'utf8')
-  if (content.includes(insertion.trim())) {
-    return
-  }
-
-  if (!content.includes(marker)) {
-    throw new Error(`Marker not found in ${filePath}: ${marker}`)
-  }
-
-  fs.writeFileSync(
-    filePath,
-    content.replace(marker, `${insertion}${marker}`),
-    'utf8'
-  )
-}
-
 export function insertIntoObjectLiteral(
   filePath: string,
   objectName: string,
@@ -67,7 +46,7 @@ export function insertIntoObjectLiteral(
   }
 
   const pattern = new RegExp(
-    `(export const ${objectName} = \\{[\\s\\S]*?)(\\} as const)`
+    `(export const ${objectName} = \\{[\\s\\S]*?)(\\})`
   )
   const match = content.match(pattern)
 

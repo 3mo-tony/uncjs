@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import {
+  Auth,
   CLI_VERSION,
   Framework,
   Language,
@@ -28,18 +29,13 @@ export function readProjectConfig(cwd = process.cwd()): ProjectConfig {
     orm: string
   }
 
-  // Nest remains readable for older scaffolds; new inits are Express-only.
-  const frameworkRaw = (raw.framework ?? 'express').toLowerCase()
-  const framework: Framework =
-    frameworkRaw === 'nest' || frameworkRaw === 'nestjs'
-      ? 'nest'
-      : normalizeFramework(frameworkRaw)
-
   return {
     version: raw.version ?? CLI_VERSION,
     language: normalizeLanguage(raw.language ?? 'ts'),
-    framework,
+    framework: normalizeFramework(raw.framework ?? 'express'),
     orm: normalizeOrm(raw.orm),
+    auth: normalizeAuth(raw.auth ?? 'none'),
+    locales: raw.locales ?? ['en'],
     eslint: raw.eslint ?? true,
     prettier: raw.prettier ?? true,
     husky: raw.husky ?? false
@@ -55,6 +51,8 @@ export function writeProjectConfig(
     language: config.language,
     framework: config.framework,
     orm: config.orm,
+    auth: config.auth,
+    locales: config.locales,
     eslint: config.eslint,
     prettier: config.prettier,
     husky: config.husky
@@ -103,13 +101,31 @@ export function normalizeLanguage(value: string): Language {
 
 export function normalizeFramework(value: string): Framework {
   const normalized = value.toLowerCase()
-  if (normalized === 'nestjs' || normalized === 'nest') {
+  if (normalized === 'nestjs') return 'nest'
+  if (
+    normalized !== 'express' &&
+    normalized !== 'fastify' &&
+    normalized !== 'nest'
+  ) {
     throw new Error(
-      'NestJS is not available yet. Use "express" for now.'
+      `Unsupported framework "${value}". Use "express", "fastify", or "nest".`
     )
   }
-  if (normalized !== 'express') {
-    throw new Error(`Unsupported framework "${value}". Use "express".`)
+  return normalized
+}
+
+export function normalizeAuth(value: string): Auth {
+  const normalized = value.toLowerCase()
+  if (normalized === 'no') return 'none'
+  if (
+    normalized !== 'none' &&
+    normalized !== 'jwt' &&
+    normalized !== 'session' &&
+    normalized !== 'passport'
+  ) {
+    throw new Error(
+      `Unsupported auth "${value}". Use "none", "jwt", "session", or "passport".`
+    )
   }
   return normalized
 }

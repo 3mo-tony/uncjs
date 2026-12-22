@@ -1,12 +1,17 @@
 export type Orm = 'mongoose' | 'prisma' | 'sequelize'
 export type Language = 'ts' | 'js'
-export type Framework = 'express' | 'nest'
+export type Auth = 'none' | 'jwt' | 'session' | 'passport'
+export const LOCALES = ['en', 'es', 'fr', 'ar'] as const
+export type Locale = (typeof LOCALES)[number]
+export type Framework = 'express' | 'fastify' | 'nest'
 
 export interface ProjectConfig {
   version: string
   language: Language
   framework: Framework
   orm: Orm
+  auth: Auth
+  locales: Locale[]
   eslint: boolean
   prettier: boolean
   husky: boolean
@@ -20,4 +25,4 @@ export interface ModuleField {
   optional?: boolean
 }
 
-export const CLI_VERSION = '1.0.4'
+export const CLI_VERSION = '1.1.0'

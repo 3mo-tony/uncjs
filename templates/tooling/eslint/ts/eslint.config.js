@@ -37,6 +37,8 @@ module.exports = [
       'explicit-module-boundary-types': 'off',
       'no-explicit-any': 'off',
       'no-unused-vars': 'off',
+      // TypeScript checks this itself, and knows about types and namespaces.
+      'no-undef': 'off',
       'prettier/prettier': 'error'
     }
   },

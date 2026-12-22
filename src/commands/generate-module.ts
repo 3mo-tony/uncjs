@@ -1,8 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
-import ts from 'typescript'
-
 import {
   buildContractField,
   buildMongooseField,
@@ -20,50 +18,59 @@ import {
   extForLanguage,
   readProjectConfig
 } from '../utils/project-config'
+import { runPrismaGenerate } from '../utils/prisma'
 import {
   getTemplatesRoot,
   renderTemplateFile,
-  writeFromTemplate
+  serviceTemplateData
 } from '../utils/template'
+import { fixJsImports, toJs } from '../utils/to-js'
+import { registerNestModule, registerRoute } from '../utils/register'
+import { Framework, Language, Orm } from '../types'
 
 interface ModuleOptions {
   fields?: string
+  protected?: boolean
 }
 
-function writeTemplateMaybeTranspile(
+/** How a single record is looked up by the :id route parameter. */
+const WHERE_ID: Record<Orm, string> = {
+  mongoose: '{ _id: id }',
+  prisma: '{ id }',
+  // Anything that is not a number becomes 0, which is never used, so it gives a 404.
+  sequelize: '{ where: { id: Number(id) || 0 } }'
+}
+
+const GUARDS: Record<Framework, { guardImport: string; guard: string }> = {
+  express: {
+    guardImport: "import { requireAuth } from '@auth'\n",
+    guard: '\nrouter.use(requireAuth)\n'
+  },
+  fastify: {
+    guardImport: "import { requireAuth } from '@auth'\n",
+    guard: "  app.addHook('onRequest', requireAuth)\n\n"
+  },
+  nest: {
+    guardImport:
+      "import { AuthGuard } from '@auth'\nimport { UseGuards } from '@nestjs/common'\n",
+    guard: '@UseGuards(AuthGuard)\n'
+  }
+}
+
+function renderModuleFile(
   templatePath: string,
   outputPath: string,
   data: Record<string, string>,
-  language: 'ts' | 'js'
+  language: Language
 ) {
-  let content = renderTemplateFile(templatePath, data)
-  if (language === 'js' && templatePath.endsWith('.ts.tpl')) {
-    content = ts.transpileModule(content, {
-      compilerOptions: {
-        module: ts.ModuleKind.CommonJS,
-        target: ts.ScriptTarget.ES2020,
-        esModuleInterop: true
-      }
-    }).outputText
-  }
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
-  fs.writeFileSync(outputPath, content, 'utf8')
-}
-
-function resolveModuleTemplate(
-  framework: string,
-  orm: string,
-  language: string,
-  templateName: string
-): string | null {
-  const root = getTemplatesRoot()
-  const candidates = [
-    path.join(root, 'module', framework, orm, language, templateName),
-    path.join(root, 'module', framework, orm, 'ts', templateName),
-    path.join(root, 'module', 'express', orm, language, templateName),
-    path.join(root, 'module', 'express', orm, 'ts', templateName)
-  ]
-  return candidates.find((p) => fs.existsSync(p)) ?? null
+  const content = renderTemplateFile(templatePath, data)
+  const dir = path.dirname(outputPath)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(
+    outputPath,
+    language === 'js' ? toJs(content, dir) : content,
+    'utf8'
+  )
 }
 
 export async function generateModuleCommand(
@@ -72,10 +79,28 @@ export async function generateModuleCommand(
 ) {
   const cwd = process.cwd()
   const config = readProjectConfig(cwd)
-  const { orm, framework, language } = config
+  const { orm, framework, language, auth } = config
   const ext = extForLanguage(language)
   const names = getModuleNames(name)
   const fields = parseFields(options.fields)
+
+  if (options.protected && auth === 'none') {
+    throw new Error('--protected needs a project created with --auth.')
+  }
+  if (auth !== 'none' && ['Auth', 'AuthToken', 'User'].includes(names.singularPascal)) {
+    throw new Error(
+      `"${name}" is already part of the auth feature. Extend it in src/auth instead.`
+    )
+  }
+  if (
+    language === 'js' &&
+    JSON.parse(fs.readFileSync(path.join(cwd, 'package.json'), 'utf8')).type !==
+      'module'
+  ) {
+    throw new Error(
+      'JavaScript projects created before unc.js 1.1.0 are not supported. Create a new one with "unc init".'
+    )
+  }
 
   const baseServicePath = path.join(cwd, `src/services/base.service.${ext}`)
   if (!fs.existsSync(baseServicePath)) {
@@ -108,177 +133,120 @@ export async function generateModuleCommand(
       .join('\n  '),
     zodCreateFields: fields
       .map((field) => `  ${field.name}: ${buildZodField(field)}`)
-      .join(',\n')
+      .join(',\n'),
+    whereId: WHERE_ID[orm],
+    ...(options.protected ? GUARDS[framework] : { guardImport: '', guard: '' }),
+    ...serviceTemplateData(framework, names.pascal, names.camel)
   }
 
-  const expressFiles = [
-    ['model.ts.tpl', `src/models/${names.kebab}.model.${ext}`],
-    ['service.ts.tpl', `src/services/${names.kebab}.service.${ext}`],
-    ['controller.ts.tpl', `src/controllers/${names.kebab}.controller.${ext}`],
-    ['routes.ts.tpl', `src/routes/${names.kebab}.routes.${ext}`],
-    ['contract.ts.tpl', `src/contracts/${names.kebab}.interface.${ext}`],
-    ['schema.ts.tpl', `src/schemas/${names.kebab}.schema.${ext}`],
-    [
-      'dto-create.ts.tpl',
-      `src/types/dtos/${names.kebab}/create-${names.singularCamel}.dto.${ext}`
-    ],
-    [
-      'dto-update.ts.tpl',
-      `src/types/dtos/${names.kebab}/update-${names.singularCamel}.dto.${ext}`
-    ],
-    [
-      'dto-get.ts.tpl',
-      `src/types/dtos/${names.kebab}/get-${names.singularCamel}.dto.${ext}`
-    ],
-    [
-      'dto-delete.ts.tpl',
-      `src/types/dtos/${names.kebab}/delete-${names.singularCamel}.dto.${ext}`
-    ],
-    ['dto-index.ts.tpl', `src/types/dtos/${names.kebab}/index.${ext}`]
-  ] as const
+  const dtoDir = `src/types/dtos/${names.kebab}`
+  const httpFiles: [string, string][] =
+    framework === 'nest'
+      ? [
+          ['nest/module', `src/${names.kebab}/${names.kebab}.module`],
+          ['nest/controller', `src/${names.kebab}/${names.kebab}.controller`],
+          [`orm/${orm}/service`, `src/${names.kebab}/${names.kebab}.service`]
+        ]
+      : [
+          [`${framework}/routes`, `src/routes/${names.kebab}.routes`],
+          [`${framework}/controller`, `src/controllers/${names.kebab}.controller`],
+          [`orm/${orm}/service`, `src/services/${names.kebab}.service`]
+        ]
+  const files: [string, string][] = [
+    ...httpFiles,
+    [`orm/${orm}/contract`, `src/contracts/${names.kebab}.interface`],
+    ['shared/schema', `src/schemas/${names.kebab}.schema`],
+    ['shared/dto-create', `${dtoDir}/create-${names.singularCamel}.dto`],
+    ['shared/dto-update', `${dtoDir}/update-${names.singularCamel}.dto`],
+    ['shared/dto-get', `${dtoDir}/get-${names.singularCamel}.dto`],
+    ['shared/dto-delete', `${dtoDir}/delete-${names.singularCamel}.dto`],
+    ['shared/dto-index', `${dtoDir}/index`]
+  ]
+  if (orm !== 'prisma') {
+    files.unshift([`orm/${orm}/model`, `src/models/${names.kebab}.model`])
+  }
 
-  const nestFiles = [
-    ['module.ts.tpl', `src/${names.kebab}/${names.kebab}.module.${ext}`],
-    ['service.ts.tpl', `src/${names.kebab}/${names.kebab}.service.${ext}`],
-    [
-      'controller.ts.tpl',
-      `src/${names.kebab}/${names.kebab}.controller.${ext}`
-    ],
-    ['contract.ts.tpl', `src/contracts/${names.kebab}.interface.${ext}`],
-    ['schema.ts.tpl', `src/schemas/${names.kebab}.schema.${ext}`],
-    [
-      'dto-create.ts.tpl',
-      `src/types/dtos/${names.kebab}/create-${names.singularCamel}.dto.${ext}`
-    ],
-    [
-      'dto-update.ts.tpl',
-      `src/types/dtos/${names.kebab}/update-${names.singularCamel}.dto.${ext}`
-    ],
-    [
-      'dto-get.ts.tpl',
-      `src/types/dtos/${names.kebab}/get-${names.singularCamel}.dto.${ext}`
-    ],
-    [
-      'dto-delete.ts.tpl',
-      `src/types/dtos/${names.kebab}/delete-${names.singularCamel}.dto.${ext}`
-    ],
-    ['dto-index.ts.tpl', `src/types/dtos/${names.kebab}/index.${ext}`]
-  ] as const
-
-  const files = framework === 'nest' ? nestFiles : expressFiles
+  const moduleTemplates = path.join(getTemplatesRoot(), 'module')
   const created: string[] = []
 
-  for (const [templateName, outputRelativePath] of files) {
-    // Prisma: model goes to schema.prisma, not a model file for nest/express the same way
-    if (orm === 'prisma' && templateName === 'model.ts.tpl') {
-      appendPrismaModel(cwd, templateName, templateData, framework, language)
-      created.push('prisma/schema.prisma (model appended)')
-      continue
-    }
-
-    if (orm === 'prisma' && templateName === 'schema.ts.tpl') {
-      continue
-    }
-
-    const templatePath = resolveModuleTemplate(
-      framework,
-      orm,
-      language,
-      templateName
-    )
-    if (!templatePath) {
-      if (templateName === 'module.ts.tpl' && framework === 'nest') {
-        throw new Error(`Missing nest module template for ORM "${orm}"`)
-      }
-      continue
-    }
-
-    writeTemplateMaybeTranspile(
-      templatePath,
-      path.join(cwd, outputRelativePath),
+  for (const [template, output] of files) {
+    renderModuleFile(
+      path.join(moduleTemplates, `${template}.ts.tpl`),
+      path.join(cwd, `${output}.${ext}`),
       templateData,
       language
     )
-    created.push(outputRelativePath)
+    created.push(`${output}.${ext}`)
   }
 
-  if (framework === 'express') {
-    if (orm !== 'prisma') {
-      appendLineIfMissing(
-        path.join(cwd, `src/models/index.${ext}`),
-        `export * from './${names.kebab}.model'`
-      )
-    }
-    appendLineIfMissing(
-      path.join(cwd, `src/services/index.${ext}`),
-      `export * from './${names.kebab}.service'`
-    )
-    appendLineIfMissing(
-      path.join(cwd, `src/controllers/index.${ext}`),
-      `export * from './${names.kebab}.controller'`
-    )
+  // Prisma models live in schema.prisma instead of src/models.
+  if (orm === 'prisma') {
+    appendPrismaModel(cwd, templateData)
+    created.push('prisma/schema.prisma (model appended)')
   }
 
-  appendLineIfMissing(
-    path.join(cwd, `src/contracts/index.${ext}`),
-    `export * from './${names.kebab}.interface'`
-  )
+  const exports: [string, string][] = [
+    ['contracts', `${names.kebab}.interface`],
+    ['schemas', `${names.kebab}.schema`],
+    ['types/dtos', names.kebab]
+  ]
+  if (orm !== 'prisma') exports.push(['models', `${names.kebab}.model`])
+  if (framework !== 'nest') {
+    exports.push(['services', `${names.kebab}.service`])
+    exports.push(['controllers', `${names.kebab}.controller`])
+  }
 
-  if (orm !== 'prisma') {
+  for (const [folder, target] of exports) {
+    const dir = path.join(cwd, 'src', folder)
+    const line = `export * from './${target}'`
     appendLineIfMissing(
-      path.join(cwd, `src/schemas/index.${ext}`),
-      `export * from './${names.kebab}.schema'`
+      path.join(dir, `index.${ext}`),
+      language === 'js' ? fixJsImports(line, dir) : line
     )
   }
 
-  appendLineIfMissing(
-    path.join(cwd, `src/types/dtos/index.${ext}`),
-    `export * from './${names.kebab}'`
-  )
+  if (orm === 'sequelize') {
+    insertIntoObjectLiteral(
+      path.join(cwd, `src/constants/tables.${ext}`),
+      'Tables',
+      names.tableKey,
+      `'${names.pascal}'`
+    )
+  }
 
-  const endpointsPath = path.join(cwd, `src/constants/endpoints.${ext}`)
-  if (fs.existsSync(endpointsPath)) {
+  if (framework === 'nest') {
+    registerNestModule(
+      cwd,
+      `${names.pascal}Module`,
+      `./${names.kebab}/${names.kebab}.module`
+    )
+  } else {
+    const endpointsPath = path.join(cwd, `src/constants/endpoints.${ext}`)
     insertIntoObjectLiteral(
       endpointsPath,
       'GENERAL_ENDPOINTS',
       names.constant,
       `'${names.routePath}'`
     )
-  }
-
-  const endpointsTpl = resolveModuleTemplate(
-    framework,
-    orm,
-    language,
-    'endpoints.ts.tpl'
-  )
-  if (endpointsTpl && framework === 'express') {
-    writeFromTemplate(
-      endpointsTpl,
-      path.join(cwd, 'src/constants/endpoints.generated.ts'),
-      templateData
-    )
-    appendModuleEndpoints(cwd, templateData, ext)
-  }
-
-  if (orm === 'sequelize') {
-    const tablesPath = path.join(cwd, `src/constants/tables.${ext}`)
-    if (fs.existsSync(tablesPath)) {
-      insertIntoObjectLiteral(
-        tablesPath,
-        'Tables',
-        names.tableKey,
-        `'${names.pascal}'`
+    if (
+      !fs
+        .readFileSync(endpointsPath, 'utf8')
+        .includes(`const ${names.constant}_ENDPOINTS`)
+    ) {
+      const endpoints = renderTemplateFile(
+        path.join(moduleTemplates, 'shared', 'endpoints.ts.tpl'),
+        templateData
       )
+      fs.appendFileSync(endpointsPath, `\n${endpoints}`)
     }
-  }
-
-  if (framework === 'express') {
-    appendRouteRegistration(cwd, names, templateData, ext)
-  }
-
-  if (framework === 'nest') {
-    appendNestModuleImport(cwd, names, ext)
+    const endpoint = `GENERAL_ENDPOINTS.${names.constant}`
+    registerRoute(cwd, language, {
+      importLine: `import ${names.camel}Routes from './${names.kebab}.routes'`,
+      mountLine:
+        framework === 'fastify'
+          ? `app.register(${names.camel}Routes, { prefix: ${endpoint} })`
+          : `appRouter.use(${endpoint}, ${names.camel}Routes)`
+    })
   }
 
   console.log(`Generated ${framework}/${orm} module "${names.kebab}"`)
@@ -286,111 +254,26 @@ export async function generateModuleCommand(
   for (const outputRelativePath of created) {
     console.log(`  - ${outputRelativePath}`)
   }
+  if (orm === 'prisma') {
+    runPrismaGenerate(cwd)
+    console.log('\nNext: update the database')
+    console.log('  npx prisma migrate dev')
+  }
 }
 
-function appendPrismaModel(
-  cwd: string,
-  templateName: string,
-  templateData: Record<string, string>,
-  framework: string,
-  language: string
-) {
-  const templatePath = resolveModuleTemplate(
-    framework,
-    'prisma',
-    language,
-    templateName
-  )
-  if (!templatePath) return
-
+function appendPrismaModel(cwd: string, templateData: Record<string, string>) {
   const schemaPath = path.join(cwd, 'prisma/schema.prisma')
-  const modelBlock = renderTemplateFile(templatePath, templateData)
-  if (!fs.existsSync(schemaPath)) {
-    fs.mkdirSync(path.dirname(schemaPath), { recursive: true })
-    fs.writeFileSync(schemaPath, `${modelBlock}\n`, 'utf8')
+  if (
+    fs
+      .readFileSync(schemaPath, 'utf8')
+      .includes(`model ${templateData.modulePascal} `)
+  ) {
     return
   }
 
-  const current = fs.readFileSync(schemaPath, 'utf8')
-  if (current.includes(`model ${templateData.modulePascal} `)) return
-  fs.appendFileSync(schemaPath, `\n${modelBlock}\n`, 'utf8')
-}
-
-function appendModuleEndpoints(
-  cwd: string,
-  templateData: Record<string, string>,
-  ext: string
-): void {
-  const endpointsPath = path.join(cwd, `src/constants/endpoints.${ext}`)
-  const snippetPath = path.join(cwd, 'src/constants/endpoints.generated.ts')
-  if (!fs.existsSync(snippetPath) || !fs.existsSync(endpointsPath)) return
-
-  const snippet = fs.readFileSync(snippetPath, 'utf8')
-  if (
-    !fs
-      .readFileSync(endpointsPath, 'utf8')
-      .includes(`${templateData.moduleConstant}_ENDPOINTS`)
-  ) {
-    fs.appendFileSync(endpointsPath, `\n${snippet}\n`)
-  }
-  fs.unlinkSync(snippetPath)
-}
-
-function appendRouteRegistration(
-  cwd: string,
-  names: ReturnType<typeof getModuleNames>,
-  templateData: Record<string, string>,
-  ext: string
-): void {
-  const routesIndexPath = path.join(cwd, `src/routes/index.${ext}`)
-  if (!fs.existsSync(routesIndexPath)) return
-
-  let content = fs.readFileSync(routesIndexPath, 'utf8')
-  const importLine = `import ${names.camel}Routes from './${names.kebab}.routes'`
-  const mountLine = `appRouter.use(GENERAL_ENDPOINTS.${names.constant}, ${names.camel}Routes)`
-
-  if (!content.includes(importLine)) {
-    if (content.includes("from '@constants'")) {
-      content = content.replace(
-        /(import \{ GENERAL_ENDPOINTS \} from '@constants'\n)/,
-        `$1${importLine}\n`
-      )
-    } else {
-      content = `${importLine}\n${content}`
-    }
-  }
-
-  if (!content.includes(mountLine)) {
-    if (content.includes('// Mount routes')) {
-      content = content.replace(/(\/\/ Mount routes\n)/, `$1${mountLine}\n`)
-    } else {
-      content += `\n${mountLine}\n`
-    }
-  }
-
-  fs.writeFileSync(routesIndexPath, content, 'utf8')
-}
-
-function appendNestModuleImport(
-  cwd: string,
-  names: ReturnType<typeof getModuleNames>,
-  ext: string
-) {
-  const appModulePath = path.join(cwd, `src/app.module.${ext}`)
-  if (!fs.existsSync(appModulePath)) return
-
-  let content = fs.readFileSync(appModulePath, 'utf8')
-  const importLine = `import { ${names.pascal}Module } from './${names.kebab}/${names.kebab}.module'`
-  if (!content.includes(importLine)) {
-    content = `${importLine}\n${content}`
-  }
-
-  if (!content.includes(`${names.pascal}Module`)) {
-    content = content.replace(
-      /imports:\s*\[/,
-      `imports: [${names.pascal}Module, `
-    )
-  }
-
-  fs.writeFileSync(appModulePath, content, 'utf8')
+  const modelBlock = renderTemplateFile(
+    path.join(getTemplatesRoot(), 'module', 'orm', 'prisma', 'model.ts.tpl'),
+    templateData
+  )
+  fs.appendFileSync(schemaPath, `\n${modelBlock}`, 'utf8')
 }

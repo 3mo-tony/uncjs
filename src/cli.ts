@@ -2,10 +2,11 @@ import { Command } from 'commander'
 
 import { initCommand } from './commands/init'
 import { generateBaseServiceCommand } from './commands/generate-base-service'
+import { generateLocaleCommand } from './commands/generate-locale'
 import { generateModuleCommand } from './commands/generate-module'
 import { CLI_VERSION } from './types'
 
-export function runCli(argv: string[]) {
+export async function runCli(argv: string[]) {
   const program = new Command()
 
   program
@@ -17,14 +18,27 @@ export function runCli(argv: string[]) {
     .command('init')
     .description('Create a new app from the structure template')
     .argument('[name]', 'Project directory name', '.')
+    .option(
+      '-w, --framework <framework>',
+      'Framework: express, fastify, or nest (TypeScript only)'
+    )
     .option('-l, --language <language>', 'Language: ts or js')
     .option('-o, --orm <orm>', 'ORM: mongoose, prisma, or sequelize')
+    .option(
+      '-a, --auth <auth>',
+      'Authentication: none, jwt, session, or passport (Express and NestJS)'
+    )
+    .option(
+      '--locales <locales>',
+      'Languages for error messages, besides English: es, fr, ar'
+    )
     .option('--eslint', 'Include ESLint')
     .option('--no-eslint', 'Skip ESLint')
     .option('--prettier', 'Include Prettier')
     .option('--no-prettier', 'Skip Prettier')
     .option('--husky', 'Include Husky')
     .option('--no-husky', 'Skip Husky')
+    .option('-y, --yes', 'Skip prompts and use defaults for anything not set')
     .option('-f, --force', 'Initialize even if the directory is not empty')
     .action(initCommand)
 
@@ -40,6 +54,11 @@ export function runCli(argv: string[]) {
     .action(generateBaseServiceCommand)
 
   generate
+    .command('locale <locales...>')
+    .description('Add languages for error messages: es, fr, ar')
+    .action(generateLocaleCommand)
+
+  generate
     .command('module <name>')
     .description(
       'Generate a full CRUD module (model, service, controller, routes, etc.)'
@@ -48,7 +67,13 @@ export function runCli(argv: string[]) {
       '-f, --fields <fields>',
       'Fields as name:type or name:type:optional (quote on PowerShell), e.g. "name:string,price:number"'
     )
+    .option('-p, --protected', 'Require a logged-in user for every route')
     .action(generateModuleCommand)
 
-  program.parse(argv)
+  try {
+    await program.parseAsync(argv)
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`)
+    process.exitCode = 1
+  }
 }

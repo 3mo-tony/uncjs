@@ -46,7 +46,7 @@ export function parseFields(input?: string): ModuleField[] {
 export function buildSequelizeField(field: ModuleField): string {
   const typeMap: Record<FieldType, string> = {
     string: 'DataTypes.STRING',
-    number: 'DataTypes.INTEGER',
+    number: 'DataTypes.DOUBLE',
     boolean: 'DataTypes.BOOLEAN',
     date: 'DataTypes.DATE'
   }
@@ -58,6 +58,7 @@ export function buildSequelizeField(field: ModuleField): string {
   ]
 
   if (field.type === 'boolean' && !field.optional) {
+    lines[lines.length - 1] += ','
     lines.push(`      defaultValue: false`)
   }
 
@@ -112,7 +113,7 @@ export function buildZodField(field: ModuleField): string {
 export function buildPrismaField(field: ModuleField): string {
   const typeMap: Record<FieldType, string> = {
     string: 'String',
-    number: 'Int',
+    number: 'Float',
     boolean: 'Boolean',
     date: 'DateTime'
   }

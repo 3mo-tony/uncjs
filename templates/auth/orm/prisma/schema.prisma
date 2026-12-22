@@ -1,0 +1,28 @@
+
+model User {
+  id              String      @id @default(cuid())
+  name            String
+  email           String      @unique
+  passwordHash    String
+  role            String      @default("user")
+  emailVerifiedAt DateTime?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+  tokens          AuthToken[]
+
+  @@map("auth_users")
+}
+
+/// Logins, email verifications and password resets
+model AuthToken {
+  id        String   @id @default(cuid())
+  type      String
+  tokenHash String   @unique
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+  @@map("auth_tokens")
+}

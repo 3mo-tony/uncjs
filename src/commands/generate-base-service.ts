@@ -27,7 +27,7 @@ export async function generateBaseServiceCommand(options: BaseServiceOptions) {
   console.log(`Generated ${orm} base service → src/services/base.service.${ext}`)
   console.log(`Generated ${orm} pagination → src/utils/paginationHandler.${ext}`)
   console.log(
-    `Generated ${orm} error middleware → src/middlewares/error.middleware.${ext}`
+    `Generated ${orm} error mapping → src/utils/mapDatabaseError.${ext}`
   )
   if (orm === 'mongoose') {
     console.log(

@@ -1,354 +1,257 @@
-# Unc.js
+# unc.js
 
-Forge production-ready backends in seconds — layered architecture, your stack, your ORM.
+Scaffold a production-style Node.js REST API and generate full CRUD modules from the command line.
 
-**Unc.js** (`unc` on the command line, like Nest’s `nest`) scaffolds Express apps (JS or TS), wires Mongoose / Prisma / Sequelize, and generates full CRUD modules so you ship features instead of folder plumbing.
+**unc.js** (the `unc` command, like Nest's `nest`) creates **Express**, **Fastify** or **NestJS** projects in TypeScript or JavaScript, wired to **Mongoose**, **Prisma** or **Sequelize**, with optional **JWT**, **session** or **Passport** authentication.
 
-- **Bootstrap a new API** with optional ESLint, Prettier, and Husky
-- **Choose your language** — JavaScript or TypeScript (Express)
-- **Pick your ORM** — Mongoose, Prisma, or Sequelize
-- **Ship modules fast** — model, service, controller, routes, schemas, DTOs in one command
-- **Commit helpers included** — `commit-and-push.bat` / `commit-and-push.sh` format, lint, commit, and publish the branch if it is not on the remote yet
+```bash
+npx @3mo.tony/unc.js init my-api --yes --framework express --orm prisma --auth jwt
+cd my-api
+npx @3mo.tony/unc.js generate module events --fields "name:string,startsAt:date"
+```
 
----
+That gives you a layered project with a validated `/api/v1/events` CRUD API.
 
-## Why use it?
+| | Options |
+|---|---|
+| Framework | `express` (default), `fastify`, `nest` |
+| Language | `ts` (default), `js` (Express and Fastify) |
+| ORM | `mongoose` (default), `prisma`, `sequelize` |
+| Auth | `none` (default), `jwt`, `session`, `passport` (Express and NestJS) |
+| Error languages | English, plus `es`, `fr`, `ar` |
+| Tooling | ESLint, Prettier, Husky |
 
-Building a new backend usually means copying the same boilerplate over and over: folder structure, path aliases, linting, database loader, service base class, and CRUD files for each entity.
+Website: [uncjs.vercel.app](https://uncjs.vercel.app)
 
-`unc` automates that workflow so you can focus on business logic instead of file plumbing.
+## When to use it
 
-| Step | What you run | What you get |
-|---|---|---|
-| 1 | `unc init my-api` | Full project scaffold + BaseService + ORM setup |
-| 2 | `unc generate module events` | Model, service, controller, routes, schemas, DTOs |
+- You are starting a REST API and want models, services, controllers, validation and error handling already in place.
+- You want the same project layout whichever framework or ORM you pick.
+- You want login, registration and protected routes from the start.
+- You want new resources generated and mounted for you instead of copying files.
 
----
+It does not generate GraphQL APIs, or Sequelize migrations for your own modules. It needs Node.js 22.12 or newer.
 
 ## Installation
 
-### Global install (recommended for daily use)
-
 ```bash
-npm install -g @3mo.tony/unc.js
+npm install -g @3mo.tony/unc.js   # then use the `unc` command
 ```
 
-Or without a global install:
-
-```bash
-npx @3mo.tony/unc.js init my-api
-```
-
-### Local development
-
-```bash
-git clone <repo-url>
-cd unc.js
-npm install
-npm run build
-npm link
-```
-
-After linking, the `unc` command is available globally on your machine (same idea as Nest’s `nest` CLI).
-
----
+Or run it without installing: `npx @3mo.tony/unc.js <command>`. To only create a project, `npm create uncjs@latest my-api` does the same as `init`.
 
 ## Quick start
 
 ```bash
-# 1. Interactive init (prompts for language, ORM, tooling — then npm install)
+# 1. Create a project (asks for framework, language, ORM, auth, error languages and tooling)
 unc init events-api
 cd events-api
 
-# 2. Generate a full CRUD module (BaseService is created during init)
+# 2. Generate a CRUD module
 unc generate module events --fields "name:string,startsAt:date,description:string:optional"
 
-# 3. Start developing
+# 3. Set DATABASE_URL in .env, then start
 npm run dev
 ```
 
-Non-interactive example:
+With Prisma, run `npx prisma migrate dev` after generating a module. With Sequelize, create the table yourself; the auth tables are in `migrations/001-auth.sql`.
+
+Without prompts, for scripts and CI. Anything you don't set uses the default:
 
 ```bash
-unc init events-api --language ts --orm mongoose --eslint --prettier --husky
+unc init events-api --yes --framework fastify --language ts --orm sequelize
 ```
 
-### Commit helpers (included in generated apps)
+## Using unc.js with AI coding agents
 
-After `init`, every project includes:
+unc.js works without a person at the keyboard:
 
-| File | Platform |
-|------|----------|
-| `commit-and-push.bat` | Windows |
-| `commit-and-push.sh` | macOS / Linux |
+- `init --yes` never prompts. Prompts are also skipped when there is no interactive terminal.
+- `generate module` never prompts.
+- Failed commands print a one-line error and exit with a non-zero code.
+- Every project includes an `AGENTS.md` (and a `CLAUDE.md` that points to it) describing the layout, the conventions and how to add modules.
 
-They run format → lint:fix → `git add` → commit → push. If the branch has **no upstream**, they publish it with `git push -u origin HEAD`.
+Teach your agent to use it, in Claude Code, Cursor, Codex, Copilot and others:
 
 ```bash
-# Windows
-commit-and-push.bat "feat: add events module"
-commit-and-push.bat "feat: add events module" -d "Optional longer description"
-
-# Unix
-chmod +x commit-and-push.sh
-./commit-and-push.sh "feat: add events module"
-./commit-and-push.sh "feat: add events module" -d "Optional longer description"
+npx skills add 3mo-tony/uncjs
 ```
 
----
+Or add this to your own `AGENTS.md` or `CLAUDE.md`:
 
-## Generated project structure
+```
+For new Node.js REST APIs, scaffold with `npx @3mo.tony/unc.js init <name> --yes --framework <express|fastify|nest> --orm <mongoose|prisma|sequelize> --auth <none|jwt|session|passport>`,
+and add resources with `npx @3mo.tony/unc.js generate module <name> --fields "field:type"`.
+```
 
-When you run `init`, the CLI creates a project based on the **Unc.js** layout:
+## Generated API
+
+`unc generate module events` serves these routes under `/api/v1/events`:
+
+| Method | Path | Action |
+|---|---|---|
+| `POST` | `/` | Create |
+| `GET` | `/` | List (first 10 with Mongoose and Prisma) |
+| `GET` | `/:id` | Get one |
+| `PATCH` | `/:id` | Update |
+| `DELETE` | `/:id` | Delete |
+
+Request bodies are validated with Zod. Invalid input returns a 400, a missing record a 404, and a duplicate value a 409. Unknown fields are dropped.
+
+## Authentication
+
+Choose it when you create the project with `--auth`:
+
+| Option | How it works | Good for |
+|---|---|---|
+| `jwt` | 15-minute access token, plus a 30-day refresh token that is replaced each time it is used | Mobile apps, SPAs, other services |
+| `session` | Login kept in the database, with an `HttpOnly` cookie | Websites on the same domain as the API |
+| `passport` | Same tokens as `jwt`, through Passport strategies | Adding Google, GitHub and other logins later |
+| `none` | No authentication | |
+
+All three come with a `User` model (name, email, role, verified email, dates) and these routes under `/api/v1/auth`:
+
+| Method | Path | Action |
+|---|---|---|
+| `POST` | `/register` | Create an account, log in, and send a verification email |
+| `POST` | `/login` | Log in |
+| `POST` | `/refresh` | Get new tokens (`jwt` and `passport`) |
+| `POST` | `/logout` | Log out |
+| `POST` | `/logout-all` | Log out every device |
+| `POST` | `/verify-email` | Verify the email address with the emailed token |
+| `POST` | `/resend-verification` | Send the verification email again |
+| `POST` | `/forgot-password` | Email a password reset link |
+| `POST` | `/reset-password` | Choose a new password with the emailed token |
+| `POST` | `/change-password` | Change the password and log out all other devices |
+| `GET` | `/me` | The logged-in user |
+| `PATCH` | `/me` | Update the profile |
+
+Require a login for a whole module:
+
+```bash
+unc generate module orders --fields "total:number" --protected
+```
+
+Or protect a single route, by role or by verified email. New users get the role `user`:
+
+```typescript
+// Express
+router.delete('/:id', requireAuth, requireRole('admin'), handler)
+router.post('/', requireAuth, requireVerifiedEmail, handler)
+
+// Fastify
+app.delete('/:id', { onRequest: [requireAuth, requireRole('admin')] }, handler)
+
+// NestJS
+@UseGuards(AuthGuard)
+@Roles('admin')       // or @VerifiedEmail()
+@Delete(':id')
+```
+
+`init` creates a `.env` with a random `JWT_SECRET`, and git ignores it. Passwords are hashed with scrypt, and all tokens are stored only as hashes.
+
+**Before you go live:**
+
+- Set `NODE_ENV=production`, so session cookies are only sent over HTTPS.
+- Set `SMTP_URL`, `MAIL_FROM` and `APP_URL` (your frontend, which the emailed links open). Until then, emails are printed in the log.
+- Set `TRUST_PROXY` to the number of proxies in front of the app. Otherwise the rate limit treats all visitors as one.
+- The rate limit (10 requests per minute per address) is counted in memory. If you run several servers, move it to Redis in `src/auth/rate-limit`.
+
+## Errors and languages
+
+Every error, including unknown routes and malformed JSON, has the same shape:
+
+```json
+{
+  "success": false,
+  "code": "notFound",
+  "message": "Event not found",
+  "data": []
+}
+```
+
+`code` is the same in every language. Validation errors are listed in `data`.
+
+Messages are in English. Add Spanish, French or Arabic when you create the project, or later:
+
+```bash
+unc init my-api --locales es,fr,ar
+unc generate locale ar
+```
+
+The API then answers in the language of the request's `Accept-Language` header, validation errors included. To change the wording or translate your model names, edit `src/locales/`. To add another language, copy a file there, for example to `de.ts`, and run `unc generate locale en`.
+
+To throw your own errors, use `AppError` from `@utils`. Plain text is sent as it is:
+
+```typescript
+throw new AppError('This event is sold out', 409)
+throw new AppError(MESSAGES.notFound('Event'), 404) // translated
+```
+
+## Project structure
 
 ```
 src/
 ├── adapters/           # External service adapters
-├── combined-services/  # Cross-model service orchestration
-├── config/             # Environment and app configuration
+├── auth/               # Login, guards and tokens (with --auth)
+├── combined-services/  # Logic that spans several models
+├── config/             # Environment configuration
 ├── constants/          # Endpoints, tables, messages
-├── contracts/          # Interfaces and DTO contracts
-├── controllers/        # Request handlers
-├── interceptors/       # Third-party API interceptors
-├── loaders/            # Express app + database bootstrapping
-├── locales/            # i18n translation files
-├── middlewares/        # Express middlewares
-├── models/             # Database models
-├── processes/          # Cron jobs and background tasks
-├── routes/             # API route definitions
-├── schemas/            # Zod validation schemas
-├── services/           # Business logic layer
-├── swagger/            # OpenAPI definitions
+├── contracts/          # Interfaces
+├── controllers/        # Request handlers (Express, Fastify)
+├── locales/            # Error messages by language
+├── loaders/            # Database and server startup
+├── middlewares/        # Validation and error handling (Express, Fastify)
+├── models/             # Database models (Mongoose, Sequelize)
+├── routes/             # Route definitions (Express, Fastify)
+├── schemas/            # Zod schemas
+├── services/           # Business logic and BaseService
 ├── types/              # Enums and DTO types
-├── utils/              # Shared utilities
-└── views/              # View templates
+└── utils/              # Shared utilities
 ```
 
-The scaffold also includes:
+NestJS projects keep each resource together, for example `src/events/events.module.ts`, `events.controller.ts` and an injectable `events.service.ts`. Shared filters and pipes are in `src/common/`.
 
-- **TypeScript** with strict mode and path aliases (`@services`, `@controllers`, `@schema`, etc.)
-- **ESLint v9** flat config + **Prettier**
-- **Express** server with `/api/v1` routing
-- **Zod** validation middleware
-- A `.uncjs.json` config file that records your ORM choice
-- **`commit-and-push.bat` / `commit-and-push.sh`** — one-shot format → lint → commit → push (creates remote tracking branch when missing)
-
----
-
-## How module generation works
-
-Running `unc generate module events` creates a full vertical slice for the `events` resource:
-
-### New files
-
-| File | Description |
-|---|---|
-| `src/models/events.model.ts` | Sequelize model or Mongoose schema |
-| `src/services/events.service.ts` | Service class extending `BaseService` |
-| `src/controllers/events.controller.ts` | CRUD controller (`create`, `getAll`, `getOne`, `update`, `delete`) |
-| `src/routes/events.routes.ts` | Express router with validation |
-| `src/contracts/events.interface.ts` | Entity interface and create DTO |
-| `src/schemas/events.schema.ts` | Zod create/update schemas |
-| `src/types/dtos/events/*.dto.ts` | Request/response TypeScript types |
-
-### Updated files
-
-The CLI also patches existing barrel files and constants:
-
-- `src/models/index.ts` — exports the new model
-- `src/services/index.ts` — exports the new service
-- `src/controllers/index.ts` — exports the new controller
-- `src/contracts/index.ts` — exports the new interface
-- `src/schemas/index.ts` — exports the new schema
-- `src/types/dtos/index.ts` — exports the new DTO folder
-- `src/constants/endpoints.ts` — adds `EVENTS` to `GENERAL_ENDPOINTS` and `EVENTS_ENDPOINTS`
-- `src/constants/tables.ts` — adds `Events` entry (Sequelize only)
-- `src/routes/index.ts` — imports and mounts the new router
-
-### Service inheritance
-
-Every generated service extends the ORM-specific `BaseService`:
+Every service extends `BaseService`, so CRUD methods are already there and you only add what is specific to your resource:
 
 ```typescript
-class EventsService extends BaseService<IEventsModel, EventCreateDTO> {
+class EventsService extends BaseService<IEvents, EventCreateDTO> {
   constructor() {
-    super(EventsModel, Tables.Events)
+    super(EventsModel, 'Event')
   }
 }
 ```
 
-You can add custom methods to the generated service file without losing the base CRUD behavior.
+## Fields
 
----
+| Type | Mongoose | Prisma | Sequelize | Zod |
+|---|---|---|---|---|
+| `string` | `String` | `String` | `STRING` | `z.string()` |
+| `number` | `Number` | `Float` | `DOUBLE` | `z.number()` |
+| `boolean` | `Boolean` | `Boolean` | `BOOLEAN` | `z.boolean()` |
+| `date` | `Date` | `DateTime` | `DATE` | `z.coerce.date()` |
 
-## ORM support
+Add `:optional` for optional fields, and quote the whole value. If `--fields` is omitted, the module gets one `name:string` field.
 
-### Sequelize (PostgreSQL)
+## Import aliases
 
-- Selected with `--orm sequelize` (default)
-- Adds `sequelize`, `pg`, and `pg-hstore` dependencies
-- Generates Sequelize models using `DataTypes`
-- Base service uses `ModelStatic`, transactions, and `include` for population
-- Table names are registered in `src/constants/tables.ts`
+TypeScript projects use `@` aliases (`@services`, `@utils`, `@schema`) from `tsconfig.json`. JavaScript projects are native ES modules and use the same names with `#` (`#services`), from `imports` in `package.json`.
 
-### Mongoose (MongoDB)
+## More
 
-- Selected with `--orm mongoose`
-- Adds `mongoose` dependency
-- Generates Mongoose schemas with `Schema` and `model`
-- Base service uses `FilterQuery`, `find`, `findOneAndUpdate`, etc.
-- Controllers use `_id` for lookups instead of numeric `id`
+- [COMMANDS.md](https://github.com/3mo-tony/uncjs/blob/main/COMMANDS.md): every command, option and error
+- [Issues](https://github.com/3mo-tony/uncjs/issues)
 
-The ORM is stored in `.uncjs.json` at the project root:
-
-```json
-{
-  "version": "1.0.4",
-  "language": "ts",
-  "framework": "express",
-  "orm": "mongoose",
-  "eslint": true,
-  "prettier": true,
-  "husky": false
-}
-```
-
-All `generate` commands read this file to pick the correct templates.
-
----
-
-## Field definition syntax
-
-When generating a module, define model fields with `--fields`:
+## Development
 
 ```bash
-unc generate module products --fields name:string,price:number,isActive:boolean,expiresAt:date
+git clone https://github.com/3mo-tony/uncjs.git
+cd uncjs
+npm install
+npm test   # scaffolds and builds every combination, takes about 15 minutes
+npm run build && node scripts/smoke.mjs express-ts-prisma   # only some of them
 ```
-
-| Type | Maps to (Sequelize) | Maps to (Mongoose) | Maps to (Zod) |
-|---|---|---|---|
-| `string` | `DataTypes.STRING` | `String` | `z.string()` |
-| `number` | `DataTypes.INTEGER` | `Number` | `z.number()` |
-| `boolean` | `DataTypes.BOOLEAN` | `Boolean` | `z.boolean()` |
-| `date` | `DataTypes.DATE` | `Date` | `z.coerce.date()` |
-
-Mark a field as optional by adding `:optional` as a third segment:
-
-```bash
---fields name:string,description:string:optional
-```
-
-If `--fields` is omitted, a default `name:string` field is used.
-
-On PowerShell, always quote multi-field values (unquoted commas become spaces):
-
-```powershell
-unc generate module events --fields "name:string,startsAt:date,description:string:optional"
-```
-
----
-
-## Configuration file
-
-`.uncjs.json` is created during `init` and is required for all `generate` commands.
-
-| Key | Description |
-|---|---|
-| `language` | `"ts"` or `"js"` |
-| `framework` | Currently `"express"` (NestJS coming later) |
-| `orm` | `"mongoose"`, `"prisma"`, or `"sequelize"` |
-| `eslint` | Whether ESLint was included |
-| `prettier` | Whether Prettier was included |
-| `husky` | Whether Husky was included |
-| `version` | CLI config schema version |
-
-If you run `generate` outside an initialized project, the CLI will exit with an error asking you to run `init` first.
-
----
-
-## Path aliases
-
-Generated projects use TypeScript path aliases for clean imports:
-
-| Alias | Path |
-|---|---|
-| `@types` | `src/types` |
-| `@config` | `src/config` |
-| `@loaders` | `src/loaders` |
-| `@contracts` | `src/contracts` |
-| `@combinedServices` | `src/combined-services` |
-| `@services` | `src/services` |
-| `@utils` | `src/utils` |
-| `@routes` | `src/routes` |
-| `@controllers` | `src/controllers` |
-| `@constants` | `src/constants` |
-| `@models` | `src/models` |
-| `@schema` | `src/schemas` |
-| `@middlewares` | `src/middlewares` |
-| `@adapters` | `src/adapters` |
-| `@interceptors` | `src/interceptors` |
-| `@processes` | `src/processes` |
-
----
-
-## Recommended workflow
-
-```
-init  →  generate module(s)  →  npm run dev
-```
-
-1. **Initialize** the project (runs `npm install` for you)
-2. **Generate modules** for each entity/resource you need
-3. **Customize** generated files — add associations, business rules, auth middleware, etc.
-4. **Develop** with `npm run dev`
-6. **Run** with `npm run dev` or `npm run build && npm start`
-
----
-
-## Scripts in generated apps
-
-| Script | Description |
-|---|---|
-| `npm run dev` | Start dev server with hot reload (`nodemon` + `tsx`) |
-| `npm run build` | Compile TypeScript and resolve path aliases |
-| `npm start` | Run compiled app from `dist/` |
-| `npm run start:ts` | Run TypeScript directly with `tsx` |
-| `npm run lint` | Run ESLint |
-| `npm run lint:fix` | Auto-fix lint issues |
-| `npm run format` | Format code with Prettier |
-
----
-
-## Command reference
-
-For a full breakdown of every command, flag, argument, and example, see **[COMMANDS.md](./COMMANDS.md)**.
-
----
-
-## Troubleshooting
-
-### `Missing .uncjs.json`
-
-You are not inside an initialized project. Run `unc init` first, or `cd` into the generated app directory.
-
-### `Base service not found`
-
-BaseService is generated during `init`. Re-run `unc generate base-service` only if you need to regenerate it.
-
-### `Directory is not empty`
-
-`init` will prompt for confirmation if the target folder already has files. Use `--force` to skip the prompt:
-
-```bash
-unc init my-api --force
-```
-
-### Wrong ORM templates
-
-The ORM is set at `init` time and stored in `.uncjs.json`. To switch ORMs, create a new project or manually replace the base service and models.
-
----
 
 ## License
 
-ISC
+MIT

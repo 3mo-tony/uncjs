@@ -1,0 +1,3 @@
+# npm publishes files as they are on disk, and shell scripts break with CRLF.
+* text=auto eol=lf
+*.bat text eol=crlf

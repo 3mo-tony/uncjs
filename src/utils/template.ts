@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { Framework } from '../types'
+
 export function renderTemplate(
   template: string,
   data: Record<string, string>
@@ -16,16 +18,27 @@ export function renderTemplateFile(
   return renderTemplate(template, data)
 }
 
-export function writeFromTemplate(
-  templatePath: string,
-  outputPath: string,
-  data: Record<string, string>
-): void {
-  const content = renderTemplateFile(templatePath, data)
-  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
-  fs.writeFileSync(outputPath, content, 'utf8')
-}
-
 export function getTemplatesRoot(): string {
   return path.resolve(__dirname, '../../templates')
+}
+
+/** NestJS injects services, the other frameworks share one instance. */
+export function serviceTemplateData(
+  framework: Framework,
+  pascal: string,
+  camel: string
+): Record<string, string> {
+  return framework === 'nest'
+    ? {
+        baseServiceImport: '@services',
+        serviceImport: "import { Injectable } from '@nestjs/common'\n",
+        serviceDecorator: '@Injectable()\nexport ',
+        serviceInstance: ''
+      }
+    : {
+        baseServiceImport: './base.service',
+        serviceImport: '',
+        serviceDecorator: '',
+        serviceInstance: `\nexport const ${camel}Service = new ${pascal}Service()\n`
+      }
 }

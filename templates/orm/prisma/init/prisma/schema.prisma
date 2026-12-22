@@ -1,0 +1,10 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+// The connection URL is set in prisma.config.ts
+datasource db {
+  provider = "postgresql"
+}
+
+// Models are added by `unc generate module`

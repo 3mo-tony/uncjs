@@ -1,7 +1,7 @@
 {
   "name": "@3mo.tony/unc.js",
-  "version": "1.0.4",
-  "description": "Unc.js — light CLI to scaffold Express backends (JS/TS, Mongoose/Prisma/Sequelize)",
+  "version": "1.1.0",
+  "description": "CLI to scaffold Express, Fastify and NestJS REST APIs (TypeScript or JavaScript) with Mongoose, Prisma or Sequelize, JWT, session or Passport auth, and generate CRUD modules",
   "license": "MIT",
   "type": "commonjs",
   "bin": {
@@ -21,21 +21,22 @@
   "bugs": {
     "url": "https://github.com/3mo-tony/uncjs/issues"
   },
-  "homepage": "https://github.com/3mo-tony/uncjs#readme",
+  "homepage": "https://uncjs.vercel.app",
   "scripts": {
     "build": "tsc",
     "dev": "tsx src/index.ts",
+    "test": "npm run build && node scripts/smoke.mjs",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "commander": "^14.0.0",
+    "commander": "^15.1.0",
     "prompts": "^2.4.2",
-    "typescript": "^5.8.3"
+    "typescript": "^6.0.0"
   },
   "devDependencies": {
-    "@types/node": "^24.3.0",
+    "@types/node": "^26.6.12",
     "@types/prompts": "^2.4.9",
-    "tsx": "^4.20.3"
+    "tsx": "^4.23.16"
   },
   "keywords": [
     "unc",
@@ -66,6 +67,24 @@
     "orm",
     "eslint",
     "prettier",
-    "husky"
-  ]
+    "husky",
+    "fastify",
+    "nestjs",
+    "nest",
+    "rest-api-generator",
+    "ai-agents",
+    "agents-md",
+    "jwt",
+    "authentication",
+    "auth",
+    "passport",
+    "session",
+    "i18n",
+    "rbac",
+    "password-reset",
+    "email-verification"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  }
 }
