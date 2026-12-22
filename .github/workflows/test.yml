@@ -16,8 +16,8 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -31,7 +31,6 @@ jobs:
 
   # Creates, builds and calls an API for every combination of options.
   projects:
-    needs: cli
     strategy:
       fail-fast: false
       matrix:
@@ -72,8 +71,8 @@ jobs:
       TEST_MYSQL_URL: mysql://root:root@127.0.0.1:3306/app_test?allowPublicKeyRetrieval=true
       TEST_MONGO_URL: mongodb://localhost:27017
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -82,7 +81,6 @@ jobs:
       - run: node scripts/smoke.mjs ${{ matrix.project }}
 
   docker:
-    needs: cli
     strategy:
       fail-fast: false
       matrix:
@@ -93,8 +91,8 @@ jobs:
           - --orm mongoose --framework nest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm

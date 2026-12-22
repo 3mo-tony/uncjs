@@ -529,6 +529,10 @@ async function checkAuth(call, getLog, auth, config) {
     const flooded = newPerson('Flo')
     await register(flooded)
     for (let i = 0; i < 30; i++) await post(200, '/login/send-code', { identifier: flooded[main] })
+    // They are sent in the background, which takes a while on slow disks.
+    for (let i = 0; i < 100 && codesFor(flooded[main]).length < 26; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
     await new Promise((resolve) => setTimeout(resolve, 300))
     assert.equal(codesFor(flooded[main]).length, 1 + 25, 'one address gets a limited number of codes')
   }
