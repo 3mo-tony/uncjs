@@ -69,14 +69,14 @@ function dockerfile({ framework, language, orm, database }: Choices): string {
       : 'dist/index.js'
   const output = isJs ? 'src' : 'dist'
 
-  return `FROM node:24-slim AS build
+  return `FROM node:24-trixie-slim AS build
 WORKDIR /app
 ${dataFolder}${build.join('\n')}
 
 FROM build AS pruned
 RUN npm prune --omit=dev
 
-FROM node:24-slim
+FROM node:24-trixie-slim
 ENV NODE_ENV=production
 WORKDIR /app
 ${dataFolder}COPY --from=pruned /app/package.json ./

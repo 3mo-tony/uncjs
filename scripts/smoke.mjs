@@ -232,7 +232,9 @@ async function checkErrors(call) {
   const malformed = await call('POST', '/order-items', '{bad')
   assert.equal(malformed.status, 400)
   assert.equal(malformed.body.code, 'malformedRequest')
-  const large = await call('POST', '/order-items', { name: 'x'.repeat(2_000_000) })
+  const sendLarge = () => call('POST', '/order-items', { name: 'x'.repeat(2_000_000) })
+  // Fastify may close the connection before the whole body is sent.
+  const large = await sendLarge().catch(sendLarge)
   assert.equal(large.status, 413)
   assert.equal(large.body.code, 'payloadTooLarge')
   const nullByte = await call('POST', '/order-items', { name: 'a\0b' })
