@@ -24,7 +24,8 @@ function run(command, args, cwd, env = {}) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: 'utf8',
-    timeout: 180_000,
+    // Installing packages can take minutes on a slow connection.
+    timeout: 600_000,
     env: { ...process.env, ...env },
     shell: win && command !== process.execPath
   })
