@@ -1,6 +1,14 @@
 # unc.js command reference
 
-Every `unc` command, option and error. Without a global install, replace `unc` with `npx @3mo.tony/unc.js`.
+Every `unc` command, option and error. Three ways to run them:
+
+| | Create a project | Other commands |
+|---|---|---|
+| Installed (`npm i -g @3mo.tony/unc.js`) | `unc init my-api` | `unc add`, `unc generate module events` |
+| Not installed | `npx @3mo.tony/unc.js init my-api` | `npx @3mo.tony/unc.js add` |
+| `create-uncjs` | `npm create uncjs@latest my-api` | `npx create-uncjs add` |
+
+All take the same options. After `npm create`, put `--` before them: `npm create uncjs@latest my-api -- --yes --orm prisma`. `pnpm`, `yarn` and `bun` don't need it. `npm create uncjs@latest` without a name asks for one, while `unc init` uses the current folder.
 
 | Command | Alias | Description |
 |---|---|---|
@@ -220,6 +228,7 @@ unc generate base-service [--orm <orm>]
 | `Connect an SMS provider in src/auth/sms` | In production, SMS codes are never logged. Fill in that file |
 | `Set TOTP_KEY to a random value` | As `JWT_SECRET`. Keep it, or authenticator apps stop working |
 | `Set JWT_SECRET to a random value` | Set it in `.env`: `openssl rand -base64 32` |
+| `npm did not pass on --...` | Put `--` before the options: `npm create uncjs@latest my-api -- --orm prisma` |
 | `Directory ... is not empty` | Choose another folder or add `--force` |
 | `Invalid field` | See [Fields](#fields), and quote the value |
 | `Invalid module name` | Use letters, digits and dashes, such as `order-items` |

@@ -1,7 +1,7 @@
 {
   "name": "create-uncjs",
-  "version": "1.1.0",
-  "description": "Create an Express, Fastify or NestJS REST API with Mongoose, Prisma or Sequelize and optional JWT, session or Passport auth",
+  "version": "1.1.1",
+  "description": "Create a Node.js REST API with Express, Fastify or NestJS: TypeScript, Prisma, Mongoose or Sequelize, login with 2FA, Docker, tests and API docs. Made for people and AI agents",
   "license": "MIT",
   "bin": {
     "create-uncjs": "index.js"
@@ -22,7 +22,7 @@
   },
   "homepage": "https://uncjs.vercel.app",
   "dependencies": {
-    "@3mo.tony/unc.js": "^1.1.0"
+    "@3mo.tony/unc.js": "^1.1.1"
   },
   "keywords": [
     "create",
@@ -40,6 +40,27 @@
     "mongoose",
     "sequelize",
     "jwt",
-    "authentication"
+    "authentication",
+    "create-app",
+    "nodejs",
+    "api",
+    "api-generator",
+    "express-generator",
+    "crud",
+    "passkeys",
+    "2fa",
+    "otp",
+    "swagger",
+    "openapi",
+    "docker",
+    "postgresql",
+    "mongodb",
+    "mysql",
+    "sqlite",
+    "ai",
+    "ai-agents",
+    "agent-skills",
+    "claude-code",
+    "cursor"
   ]
 }

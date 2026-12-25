@@ -1,24 +1,15 @@
 import { Command } from 'commander'
 
-import { initCommand } from './commands/init'
+import { createCommand, initCommand } from './commands/init'
 import { addCommand } from './commands/add'
 import { generateBaseServiceCommand } from './commands/generate-base-service'
 import { generateLocaleCommand } from './commands/generate-locale'
 import { generateModuleCommand } from './commands/generate-module'
 import { CLI_VERSION } from './types'
 
-export async function runCli(argv: string[]) {
-  const program = new Command()
-
-  program
-    .name('unc')
-    .description('Unc.js — scaffold layered backend apps and generate CRUD modules')
-    .version(CLI_VERSION)
-
-  program
-    .command('init')
-    .description('Create a new app from the structure template')
-    .argument('[name]', 'Project directory name', '.')
+/** `unc init` and `npm create uncjs` take the same options. */
+function addInitOptions(command: Command): Command {
+  return command
     .option(
       '-w, --framework <framework>',
       'Framework: express, fastify, or nest (TypeScript only)'
@@ -57,6 +48,79 @@ export async function runCli(argv: string[]) {
     .option('--no-husky', 'Skip Husky')
     .option('-y, --yes', 'Skip prompts and use defaults for anything not set')
     .option('-f, --force', 'Initialize even if the directory is not empty')
+}
+
+async function run(program: Command, argv: string[]) {
+  try {
+    await program.parseAsync(argv)
+  } catch (error) {
+    console.error(`Error: ${(error as Error).message}`)
+    process.exitCode = 1
+  }
+}
+
+/** `npm create uncjs`: creates a project, and runs every other `unc` command too. */
+export async function runCreate(argv: string[]) {
+  const unc = buildCli('create-uncjs')
+  const create = addInitOptions(new Command())
+    .name('create-uncjs')
+    .description('Create a Node.js REST API with Express, Fastify or NestJS')
+    .version(CLI_VERSION)
+    .argument('[name]', 'Project folder, or . for the current one')
+    .action(createCommand)
+    .addHelpText(
+      'after',
+      `
+In an existing project:
+  create-uncjs add                     Add login, languages, Docker or tools
+  create-uncjs generate module <name>  Generate a CRUD module
+  create-uncjs generate locale <list>  Add languages for error messages
+
+With npm, put "--" before the options:
+  npm create uncjs@latest my-api -- --yes --framework express --orm prisma`
+    )
+
+  // npm 10 and 11 keep options written before "--" for themselves, and would build the wrong project.
+  const commands = [create, ...unc.commands, ...unc.commands.flatMap((c) => c.commands)]
+  const lost = commands
+    .flatMap((command) => command.options)
+    .filter(({ long }) => !['--yes', '--force', '--version'].includes(long!))
+    .find(
+      (option) =>
+        `npm_config_${option.name().replace(/^no-/, '')}` in process.env
+    )
+  if (lost) {
+    console.error(
+      `Error: npm did not pass on ${lost.long}. Put "--" before the options:\n` +
+        '  npm create uncjs@latest my-api -- --yes --framework express --orm prisma'
+    )
+    process.exitCode = 1
+    return
+  }
+
+  // Some package managers pass the "--" itself on, which would turn every option into a name.
+  const args = argv.slice(2).filter((arg) => arg !== '--')
+  const isCommand = unc.commands.some(
+    (command) => command.name() === args[0] || command.aliases().includes(args[0])
+  )
+  await run(isCommand ? unc : create, [...argv.slice(0, 2), ...args])
+}
+
+export async function runCli(argv: string[]) {
+  await run(buildCli('unc'), argv)
+}
+
+function buildCli(name: string): Command {
+  const program = new Command()
+
+  program
+    .name(name)
+    .description('Unc.js — scaffold layered backend apps and generate CRUD modules')
+    .version(CLI_VERSION)
+
+  addInitOptions(program.command('init'))
+    .description('Create a new app from the structure template')
+    .argument('[name]', 'Project directory name', '.')
     .action(initCommand)
 
   const generate = program
@@ -107,10 +171,5 @@ export async function runCli(argv: string[]) {
     .option('-p, --protected', 'Require a logged-in user for every route')
     .action(generateModuleCommand)
 
-  try {
-    await program.parseAsync(argv)
-  } catch (error) {
-    console.error(`Error: ${(error as Error).message}`)
-    process.exitCode = 1
-  }
+  return program
 }

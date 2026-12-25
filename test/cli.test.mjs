@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
@@ -81,4 +82,26 @@ test('templates keep only what is on', () => {
   assert.equal(applyDirectives(source, new Set(['y'])), 'a\nno x\nb')
   assert.equal(applyDirectives('// @file x|y\na', new Set()), undefined)
   assert.throws(() => applyDirectives('// @if x', new Set()))
+})
+
+const create = (args, env) =>
+  spawnSync(
+    process.execPath,
+    ['-e', "require('./dist/cli').runCreate(['', '', ...process.argv.slice(1)])", '--', ...args],
+    { cwd: new URL('..', import.meta.url), env: { ...process.env, ...env }, encoding: 'utf8' }
+  )
+
+test('npm create stops when npm kept the options for itself', () => {
+  const lost = create(['my-api'], { npm_config_orm: 'prisma', npm_config_yes: 'true' })
+  assert.equal(lost.status, 1)
+  assert.match(lost.stderr, /did not pass on --orm.*"--"/)
+  assert.equal(create(['x'], { npm_config_docker: '' }).status, 1)
+  assert.equal(create(['g', 'module', 'x'], { npm_config_fields: 'true' }).status, 1)
+  assert.equal(create(['--version'], { npm_config_yes: 'true' }).status, 0)
+})
+
+test('npm create runs the other commands too', () => {
+  assert.match(create(['add', '--help']).stdout, /Usage: create-uncjs add/)
+  assert.match(create(['g', 'module', '--help']).stdout, /--fields/)
+  assert.match(create(['--help']).stdout, /--framework[^]*generate module/)
 })

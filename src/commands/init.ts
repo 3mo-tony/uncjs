@@ -405,7 +405,12 @@ function applyFeatureDeps(
 ) {
   const packageJsonPath = path.join(targetDir, 'package.json')
   const packageJson = readPackageJson(packageJsonPath)
-  packageJson.name = projectName
+  // npm refuses names with capitals, spaces and most symbols.
+  packageJson.name =
+    projectName
+      .toLowerCase()
+      .replace(/[^a-z0-9._-]+/g, '-')
+      .replace(/^[._-]+|-+$/g, '') || 'app'
 
   const ormDeps = databaseDependencies(orm, database)
   const authDeps = authDependencies(auth, framework, login)
@@ -519,6 +524,23 @@ export function renderProject(dir: string, choices: Choices): void {
   writeSettings(dir, choices)
 }
 
+export async function createCommand(
+  name: string | undefined,
+  options: InitOptions
+) {
+  if (!name && isInteractive(options)) {
+    const answer = await prompts({
+      type: 'text',
+      name: 'name',
+      message: 'What is your project called?',
+      initial: 'my-api'
+    })
+    if (answer.name === undefined) throw new Error('Init cancelled.')
+    name = answer.name.trim()
+  }
+  await initCommand(name || 'my-api', options)
+}
+
 export async function initCommand(name: string, options: InitOptions) {
   const choices = await resolveInitChoices(options)
   const targetDir = path.resolve(process.cwd(), name || '.')
@@ -583,12 +605,13 @@ export async function initCommand(name: string, options: InitOptions) {
     formatFiles(targetDir, ['src', 'tests', 'prisma.config.ts'])
   }
 
-  const cdName = name === '.' ? path.basename(targetDir) : name
   console.log(
     `\nCreated ${choices.framework}/${choices.language}/${choices.orm}/${choices.database} app at ${targetDir}`
   )
   console.log('\nNext steps:')
-  console.log(`  cd ${cdName}`)
+  if (targetDir !== process.cwd()) {
+    console.log(`  cd ${name.includes(' ') ? `"${name}"` : name}`)
+  }
   if (!installed) {
     console.log('  npm install')
     if (choices.orm === 'prisma') {
@@ -605,7 +628,10 @@ export async function initCommand(name: string, options: InitOptions) {
         : '  Set DATABASE_URL in .env'
     )
   }
-  console.log('  unc generate module events --fields "name:string,startsAt:date"')
+  // npx also works for people who never installed the "unc" command.
+  console.log(
+    '  npx @3mo.tony/unc.js generate module events --fields "name:string,startsAt:date"'
+  )
   if (choices.orm !== 'mongoose') console.log('  npm run db:migrate')
   console.log('  npm run dev               (API docs at /docs)')
 }

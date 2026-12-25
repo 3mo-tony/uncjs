@@ -47,7 +47,7 @@ It does not generate GraphQL APIs or a frontend. It needs Node.js 22.12 or newer
 npm install -g @3mo.tony/unc.js   # then use the `unc` command
 ```
 
-Or run it without installing: `npx @3mo.tony/unc.js <command>`. To only create a project, `npm create uncjs@latest my-api` does the same as `init`.
+Or run it without installing: `npx @3mo.tony/unc.js <command>`. `npm create uncjs@latest` works too: it asks for a name and creates the project, and `npx create-uncjs <command>` runs every other command. After `npm create`, put `--` before the options: `npm create uncjs@latest my-api -- --yes --auth jwt`.
 
 ## Quick start
 

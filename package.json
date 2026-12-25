@@ -1,6 +1,6 @@
 {
   "name": "@3mo.tony/unc.js",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "CLI to scaffold Express, Fastify and NestJS REST APIs (TypeScript or JavaScript) with Mongoose, Prisma or Sequelize, JWT, session or Passport auth, OTP, Google and Apple login, 2FA and passkeys, and generate CRUD modules with relations, migrations, API docs and tests",
   "license": "MIT",
   "type": "commonjs",
